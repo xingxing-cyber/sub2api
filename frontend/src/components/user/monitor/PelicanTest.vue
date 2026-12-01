@@ -26,26 +26,37 @@
         <p v-if="runError" role="alert" class="mt-1 text-xs text-red-600">{{ runError }}</p>
       </div>
     </div>
-    <BaseDialog :show="opened" :title="`${groupName} · ${t('channelMonitorV3.pelican.title')}`" width="extra-wide" :close-on-click-outside="true" @close="closeHistory">
-      <div class="space-y-4">
-        <div v-if="models.length > 1" class="flex flex-wrap gap-2" :aria-label="t('channelMonitorV3.pelican.models')">
-          <button v-for="item in models" :key="item.model" type="button" class="rounded-lg border px-3 py-2 text-xs" :class="item.model === selectedModel ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20' : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-gray-300'" :aria-pressed="item.model === selectedModel" @click="selectModel(item.model)">{{ item.model }}</button>
+    <BaseDialog :show="opened" :title="`${groupName} · ${t('channelMonitorV3.pelican.title')}`" width="wide" :close-on-click-outside="true" @close="closeHistory">
+      <div class="grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_200px]">
+        <div class="min-w-0 space-y-3">
+          <div v-if="selected?.html || selected?.svg" class="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700">
+            <iframe v-if="selected.html" :key="selected.id" :srcdoc="pelicanHTMLDocument(selected.html)" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" class="h-[320px] w-full border-0 sm:h-[420px]" />
+            <img v-else-if="selected.svg" :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-[320px] w-full object-contain sm:h-[420px]" />
+          </div>
+          <div v-else class="grid h-[320px] place-items-center rounded-xl bg-gray-50 p-8 text-center text-sm text-gray-500 dark:bg-dark-800 sm:h-[420px]">{{ selected ? recordLabel(selected) : t('channelMonitorV3.pelican.empty') }}</div>
+          <p v-if="selected?.svg && !selected.html" class="text-[11px] text-gray-500">{{ t('channelMonitorV3.pelican.legacy') }}</p>
+          <p class="text-[11px] leading-relaxed text-gray-400 dark:text-gray-500">{{ t('channelMonitorV3.pelican.notice') }}</p>
         </div>
-        <div class="text-xs text-gray-500 dark:text-gray-400">{{ selectedModel }} · {{ selected ? time(selected.checked_at) : '—' }} · {{ t('channelMonitorV3.pelican.hourly') }}</div>
-        <button v-if="canRun && groupId" type="button" class="btn btn-secondary !px-3 !py-1.5 text-xs disabled:opacity-50" :disabled="runDisabled" @click="testNow">{{ runLabel }}</button>
-        <p v-if="runError" role="alert" class="text-xs text-red-600">{{ runError }}</p>
-        <div v-if="selected?.html || selected?.svg" class="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700">
-          <iframe v-if="selected.html" :key="selected.id" :srcdoc="pelicanHTMLDocument(selected.html)" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" class="h-[min(70svh,800px)] min-h-[300px] w-full border-0" />
-          <img v-else-if="selected.svg" :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-[min(70svh,800px)] min-h-[300px] w-full object-contain" />
-        </div>
-        <div v-else class="rounded-xl bg-gray-50 p-10 text-center text-sm text-gray-500 dark:bg-dark-800">{{ selected ? recordLabel(selected) : t('channelMonitorV3.pelican.empty') }}</div>
-        <p v-if="selected?.svg && !selected.html" class="text-xs text-gray-500">{{ t('channelMonitorV3.pelican.legacy') }}</p>
-        <p v-if="loading" role="status" class="text-xs text-gray-500">{{ t('common.loading') }}</p>
-        <p v-if="error" role="alert" class="text-xs text-red-600">{{ t('channelMonitorV3.pelican.loadFailed') }}</p>
-        <div class="flex flex-wrap gap-2" :aria-label="t('channelMonitorV3.pelican.history')">
-          <button v-for="item in records" :key="item.id" type="button" class="rounded-lg border px-3 py-2 text-xs" :class="item.id === selected?.id ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20' : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-gray-300'" :aria-pressed="item.id === selected?.id" @click="selected = item">{{ time(item.checked_at) }} · {{ recordLabel(item) }}</button>
-        </div>
-        <p class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{{ t('channelMonitorV3.pelican.notice') }}</p>
+        <aside class="min-w-0 space-y-4 border-t border-gray-100 pt-4 dark:border-dark-700 md:border-l md:border-t-0 md:pl-4 md:pt-0">
+          <div v-if="models.length > 1" class="flex flex-wrap gap-1.5" :aria-label="t('channelMonitorV3.pelican.models')">
+            <button v-for="item in models" :key="item.model" type="button" class="rounded-lg border px-2 py-1.5 text-[11px]" :class="item.model === selectedModel ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20' : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-gray-300'" :aria-pressed="item.model === selectedModel" @click="selectModel(item.model)">{{ item.model }}</button>
+          </div>
+          <div class="space-y-1.5 text-xs text-gray-500 dark:text-gray-400">
+            <div class="font-medium text-gray-800 dark:text-gray-200">{{ selected ? recordLabel(selected) : statusLabel }}</div>
+            <div class="tabular-nums">{{ selected ? time(selected.checked_at) : '—' }}</div>
+            <div>{{ t('channelMonitorV3.pelican.hourly') }}<span v-if="selected?.latency_ms"> · {{ (selected.latency_ms / 1000).toFixed(1) }}s</span></div>
+          </div>
+          <button v-if="canRun && groupId" type="button" class="btn btn-secondary w-full !px-3 !py-2 text-xs disabled:opacity-50" :disabled="runDisabled" @click="testNow">{{ runLabel }}</button>
+          <p v-if="runError" role="alert" class="text-xs text-red-600">{{ runError }}</p>
+          <div class="space-y-2 border-t border-gray-100 pt-3 dark:border-dark-700">
+            <div class="text-[11px] font-medium text-gray-500 dark:text-gray-400">{{ t('channelMonitorV3.pelican.history') }}</div>
+            <p v-if="loading" role="status" class="text-xs text-gray-500">{{ t('common.loading') }}</p>
+            <p v-if="error" role="alert" class="text-xs text-red-600">{{ t('channelMonitorV3.pelican.loadFailed') }}</p>
+            <div class="flex max-h-48 flex-col gap-1.5 overflow-y-auto pr-1 md:max-h-[232px]" :aria-label="t('channelMonitorV3.pelican.history')">
+              <button v-for="item in records" :key="item.id" type="button" class="rounded-lg border px-2.5 py-2 text-left text-[11px] leading-relaxed" :class="item.id === selected?.id ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20' : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-gray-300'" :aria-pressed="item.id === selected?.id" @click="selected = item">{{ time(item.checked_at) }} · {{ recordLabel(item) }}</button>
+            </div>
+          </div>
+        </aside>
       </div>
     </BaseDialog>
   </section>
