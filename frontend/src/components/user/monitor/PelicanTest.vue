@@ -26,7 +26,7 @@
         <p v-if="runError" role="alert" class="mt-1 text-xs text-red-600">{{ runError }}</p>
       </div>
     </div>
-    <BaseDialog :show="opened" :title="`${groupName} · ${t('channelMonitorV3.pelican.title')}`" width="normal" :close-on-click-outside="true" @close="closeHistory">
+    <BaseDialog :show="opened" :title="`${groupName} · ${t('channelMonitorV3.pelican.title')}`" width="extra-wide" :close-on-click-outside="true" @close="closeHistory">
       <div class="space-y-4">
         <div v-if="models.length > 1" class="flex flex-wrap gap-2" :aria-label="t('channelMonitorV3.pelican.models')">
           <button v-for="item in models" :key="item.model" type="button" class="rounded-lg border px-3 py-2 text-xs" :class="item.model === selectedModel ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20' : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-gray-300'" :aria-pressed="item.model === selectedModel" @click="selectModel(item.model)">{{ item.model }}</button>
@@ -35,8 +35,8 @@
         <button v-if="canRun && groupId" type="button" class="btn btn-secondary !px-3 !py-1.5 text-xs disabled:opacity-50" :disabled="runDisabled" @click="testNow">{{ runLabel }}</button>
         <p v-if="runError" role="alert" class="text-xs text-red-600">{{ runError }}</p>
         <div v-if="selected?.html || selected?.svg" class="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700">
-          <iframe v-if="selected.html" :key="selected.id" :srcdoc="pelicanHTMLDocument(selected.html)" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" class="h-[420px] w-full border-0" />
-          <img v-else-if="selected.svg" :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-72 w-full object-contain sm:h-80" />
+          <iframe v-if="selected.html" :key="selected.id" :srcdoc="pelicanHTMLDocument(selected.html)" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" class="h-[min(70svh,800px)] min-h-[300px] w-full border-0" />
+          <img v-else-if="selected.svg" :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-[min(70svh,800px)] min-h-[300px] w-full object-contain" />
         </div>
         <div v-else class="rounded-xl bg-gray-50 p-10 text-center text-sm text-gray-500 dark:bg-dark-800">{{ selected ? recordLabel(selected) : t('channelMonitorV3.pelican.empty') }}</div>
         <p v-if="selected?.svg && !selected.html" class="text-xs text-gray-500">{{ t('channelMonitorV3.pelican.legacy') }}</p>
