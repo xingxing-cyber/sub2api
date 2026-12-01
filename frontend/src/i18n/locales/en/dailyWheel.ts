@@ -1,0 +1,18 @@
+export default { dailyWheel: {
+  title: 'Daily rewards', heading: 'A little luck, every day.', subtitle: 'Spin once for a little extra credit.', remaining: 'Free chances today', times: 'left',
+  loadFailed: 'The wheel could not be loaded. Please try again.', retry: 'Try again', refresh: 'Refresh status', newDay: 'A new day: refreshing your chance', credit: 'Usage credit',
+  spinning: 'Spinning', claimed: 'Claimed today', spin: 'Free spin', onceDaily: 'Once a day', won: 'You won ${amount} in usage credit. Credited to your account.', everySpin: 'Every spin wins a little extra.',
+  sectorNotice: 'Segments display prizes; actual odds are listed alongside.', prizes: "Today's prizes", probabilities: 'Published odds', probability: '{value}% chance',
+  resetRule: 'One free spin each day. Resets at 00:00 Beijing time.', creditRule: 'Rewards are USD usage credit, credited automatically and not withdrawable.',
+  history: 'My reward history', historyTotal: '{count} records', empty: 'No rewards yet.', beijing: 'Beijing time', credited: 'Credited', previous: 'Previous', next: 'Next',
+  operationFailed: 'The operation could not be confirmed. Refresh the status before retrying.', historyFailed: 'Reward history could not be loaded. Please refresh.',
+  status: { disabled: 'The event is currently closed', claimed: "Today's reward has arrived", budget: "Today's reward budget is exhausted", available: "Today's reward is ready" },
+  errors: { WHEEL_CONFIG_CHANGED: 'The rules changed. Refresh before continuing.', WHEEL_DISABLED: 'The event is currently closed.', WHEEL_BUDGET_EXHAUSTED: "Today's budget is exhausted. Come back tomorrow.", WHEEL_USER_INACTIVE: 'This account cannot participate.' },
+  admin: { title: 'Daily wheel management', description: 'Configure prizes and odds independently. Changes apply immediately without altering past rewards.', enabled: 'Enable the daily free wheel', budget: 'Daily payout limit (USD)', spent: 'Credited today', draws: 'Participants today',
+    budgetHelp: 'Enough budget for the largest prize is reserved before each draw. New draws stop when insufficient; odds never change. Lowering the limit does not revoke past rewards.',
+    name: 'Prize name', amount: 'Amount (USD)', probability: 'Probability (%)', remove: 'Remove', add: 'Add prize', total: 'Total probability: {value}%',
+    rulesHelp: '1–12 prizes; each USD 0.01–1000 with up to two decimals. Positive probabilities must total 100%. One draw per account per day; shared IP addresses are not blocked.',
+    saving: 'Saving…', save: 'Save configuration', saved: 'Configuration saved.', records: 'Reward records', user: 'User ID', date: 'Credited at (Beijing time)', version: 'Rule version', newPrize: 'New prize',
+    invalidBudget: 'Daily budget must be USD 0.01–1,000,000 and cover the largest prize when enabled.', invalidPrizes: 'Provide 1–12 valid prizes with unique IDs.', invalidAmount: 'Prize amounts must be USD 0.01–1000 with up to two decimals.', invalidProbability: 'Each probability must be positive with up to two decimals and total 100%.',
+  },
+} }

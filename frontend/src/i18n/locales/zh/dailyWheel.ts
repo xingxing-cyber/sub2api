@@ -1,0 +1,18 @@
+export default { dailyWheel: {
+  title: '每日福利', heading: '每天一点小幸运。', subtitle: '转动一次，给今天的灵感加点额度。', remaining: '今日免费机会', times: '次',
+  loadFailed: '暂时无法加载转盘，请稍后重试。', retry: '重试', refresh: '刷新状态', newDay: '新的一天，正在刷新机会', credit: '消费额度',
+  spinning: '好运转动中', claimed: '今日已领取', spin: '免费抽奖', onceDaily: '每天一次', won: '恭喜获得 ${amount} 站内额度，已到账。', everySpin: '每次都有奖励，今天也会有好事发生。',
+  sectorNotice: '扇区仅展示奖项，实际概率以公示为准', prizes: '今日奖项', probabilities: '概率公示', probability: '{value}% 概率',
+  resetRule: '每天免费一次，北京时间 00:00 重置', creditRule: '奖励以美元计价，自动到账，仅限站内消费，不可提现',
+  history: '我的中奖记录', historyTotal: '{count} 条记录', empty: '还没有奖励记录。', beijing: '北京时间', credited: '已到账', previous: '上一页', next: '下一页',
+  operationFailed: '操作暂未完成，请刷新状态确认结果后重试。', historyFailed: '奖励记录加载失败，请刷新重试。',
+  status: { disabled: '活动暂未开放', claimed: '今天的好运已送达', budget: '今日活动额度已用完，明天再来', available: '今日奖励待领取' },
+  errors: { WHEEL_CONFIG_CHANGED: '活动规则已更新，请刷新后再操作。', WHEEL_DISABLED: '活动暂未开放。', WHEEL_BUDGET_EXHAUSTED: '今日活动额度已用完，明天再来。', WHEEL_USER_INACTIVE: '当前账户无法参与活动。' },
+  admin: { title: '每日转盘管理', description: '独立配置奖项和概率。保存后立即生效，不影响历史奖励。', enabled: '开启每日免费转盘', budget: '每日发放上限（美元）', spent: '今日已发放', draws: '今日参与人数',
+    budgetHelp: '系统为最大奖项预留足额预算；余量不足时停止新抽奖，不降低大奖概率。下调预算不会撤回已发奖励。',
+    name: '奖项名称', amount: '金额（美元）', probability: '概率（%）', remove: '移除', add: '新增奖项', total: '概率合计：{value}%',
+    rulesHelp: '1–12 个奖项；金额 0.01–1000 美元，最多两位小数。概率必须大于 0，合计 100%。每个账户每天仅一次；不限制 IP 共用网络。',
+    saving: '保存中…', save: '保存配置', saved: '活动配置已保存。', records: '奖励发放记录', user: '用户 ID', date: '发放时间（北京时间）', version: '规则版本', newPrize: '新奖项',
+    invalidBudget: '每日预算须为 0.01–1,000,000 美元；开启时不得低于最大奖项。', invalidPrizes: '请配置 1–12 个名称有效且不重复 ID 的奖项。', invalidAmount: '奖项金额须为 0.01–1000 美元，最多两位小数。', invalidProbability: '各奖项概率须大于 0，最多两位小数，合计必须为 100%。',
+  },
+} }

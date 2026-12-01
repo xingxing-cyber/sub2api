@@ -188,6 +188,18 @@ const routes: RouteRecordRaw[] = [
 
   // ==================== User Routes ====================
   {
+    path: '/rewards/daily-wheel',
+    name: 'DailyWheel',
+    component: () => import('@/views/user/DailyWheelView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'Daily rewards', titleKey: 'dailyWheel.title' }
+  },
+  {
+    path: '/admin/rewards/daily-wheel',
+    name: 'AdminDailyWheel',
+    component: () => import('@/views/admin/DailyWheelAdminView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Daily wheel management', titleKey: 'dailyWheel.admin.title' }
+  },
+  {
     path: '/',
     redirect: '/home'
   },
