@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pelican"
 	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 )
@@ -50,6 +51,14 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO xingxing_pelican_rounds(group_id,slot,status) VALUES(1,date_trunc('hour',NOW()),'running')`)
 	require.Error(t, err, "hourly deduplication must survive concurrency/restarts")
+	migration, err = os.ReadFile("../../migrations/259_xingxing_pelican_models.sql")
+	require.NoError(t, err)
+	_, err = db.Exec(string(migration))
+	require.NoError(t, err)
+	_, err = db.Exec(string(migration))
+	require.NoError(t, err, "model migration must be idempotent")
+	_, err = db.Exec(`INSERT INTO xingxing_pelican_rounds(group_id,model,slot,status,svg) VALUES(1,'gpt-6.2-astra',date_trunc('hour',NOW()),'success','<svg><circle r="2"/></svg>')`)
+	require.NoError(t, err, "Astra can run in the same group and hour as Sol")
 	s := &ChannelMonitorIntelligence{db: db}
 	id := int64(1)
 	m := &ChannelMonitorV2Matrix{Items: []ChannelMonitorV2MatrixRow{{Platform: PlatformOpenAI, GroupID: &id}}}
@@ -57,32 +66,51 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 	require.Equal(t, "failed", m.Items[0].Pelican.Latest.Status)
 	require.Equal(t, "success", m.Items[0].Pelican.Artwork.Status)
 	require.NotEmpty(t, m.Items[0].Pelican.Artwork.SVG)
+	require.Len(t, m.Items[0].PelicanModels, 2)
+	require.Equal(t, pelican.AstraModel, m.Items[0].PelicanModels[1].Model)
+	require.Equal(t, "success", m.Items[0].PelicanModels[1].Latest.Status)
+	require.Contains(t, m.Items[0].PelicanModels[1].Artwork.SVG, `r="2"`)
 	v := NewChannelMonitorV2Service(pelicanIntegrationRepo{})
 	v.intelligence = s
 	filter := ChannelMonitorV2Filter{RestrictGroups: true, AllowedGroupIDs: []int64{1}}
-	history, err := v.PelicanHistory(context.Background(), 1, filter)
+	history, err := v.PelicanHistory(context.Background(), 1, filter, pelican.Model)
 	require.NoError(t, err)
 	require.Len(t, history, 2)
-	_, err = v.PelicanHistory(context.Background(), 2, filter)
+	for _, record := range history {
+		require.Equal(t, pelican.Model, record.Model, "old records must remain associated with Sol")
+	}
+	astraHistory, err := v.PelicanHistory(context.Background(), 1, filter, pelican.AstraModel)
+	require.NoError(t, err)
+	require.Len(t, astraHistory, 1)
+	require.Equal(t, pelican.AstraModel, astraHistory[0].Model)
+	_, err = v.PelicanHistory(context.Background(), 1, filter, "unsupported")
 	require.Error(t, err)
-	_, err = v.PelicanHistory(context.Background(), 1, ChannelMonitorV2Filter{RestrictGroups: true})
+	_, err = v.PelicanHistory(context.Background(), 2, filter, pelican.AstraModel)
+	require.Error(t, err)
+	_, err = v.PelicanHistory(context.Background(), 1, ChannelMonitorV2Filter{RestrictGroups: true}, pelican.Model)
 	require.Error(t, err)
 	_, err = db.Exec(`INSERT INTO xingxing_pelican_rounds(group_id,slot,status) SELECT 1,date_trunc('hour',NOW())-i*INTERVAL '1 hour','failed' FROM generate_series(2,30) i`)
 	require.NoError(t, err)
-	history, err = v.PelicanHistory(context.Background(), 1, filter)
+	history, err = v.PelicanHistory(context.Background(), 1, filter, pelican.Model)
 	require.NoError(t, err)
 	require.Len(t, history, 24)
 
 	// A group enabled at 15:37 must not run again at the 16:00 boundary.
 	start := time.Date(2026, 12, 1, 15, 37, 0, 0, time.UTC)
-	claimed, err := s.claimPelicanRound(context.Background(), 2, start)
+	claimed, err := s.claimPelicanRound(context.Background(), 2, pelican.Model, start)
 	require.NoError(t, err)
 	require.NotZero(t, claimed)
 	for _, at := range []time.Time{start.Add(23 * time.Minute), start.Add(time.Hour - time.Millisecond)} {
-		again, err := s.claimPelicanRound(context.Background(), 2, at)
+		again, err := s.claimPelicanRound(context.Background(), 2, pelican.Model, at)
 		require.NoError(t, err)
 		require.Zero(t, again, "restart or clock-hour boundary must not duplicate the probe")
 	}
+	astraClaim, err := s.claimPelicanRound(context.Background(), 2, pelican.AstraModel, start.Add(10*time.Minute))
+	require.NoError(t, err)
+	require.NotZero(t, astraClaim, "Sol's clock must not delay Astra's first probe")
+	astraClaim, err = s.claimPelicanRound(context.Background(), 2, pelican.AstraModel, start.Add(time.Hour))
+	require.NoError(t, err)
+	require.Zero(t, astraClaim, "Astra keeps its own rolling-hour clock")
 	var wg sync.WaitGroup
 	claims := make(chan int64, 8)
 	claimErrors := make(chan error, 8)
@@ -90,7 +118,7 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			id, err := s.claimPelicanRound(context.Background(), 2, start.Add(time.Hour))
+			id, err := s.claimPelicanRound(context.Background(), 2, pelican.Model, start.Add(time.Hour))
 			claims <- id
 			claimErrors <- err
 		}()

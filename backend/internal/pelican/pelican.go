@@ -17,12 +17,17 @@ import (
 
 const (
 	Model          = "gpt-6.2-sol"
+	AstraModel     = "gpt-6.2-astra"
 	Interval       = time.Hour
 	AttemptTimeout = 90 * time.Second
 	RoundTimeout   = 12 * time.Minute
 	MaxSVGBytes    = 64 * 1024
 	Prompt         = `用 SVG 绘制一只鹈鹕骑自行车的 2D 动画。鹈鹕必须有可辨认的长喙和喉囊；自行车有两个车轮、车架、车把、车座和脚踏。画出合理的骑乘姿势，双脚交替踩踏，车轮旋转。仅输出一个完整 SVG，设置 viewBox；使用 SVG animate/animateTransform 实现动画。不要输出 HTML、Markdown、JavaScript、style 标签、外部图片、字体或链接。所有样式使用 SVG 属性，不使用事件处理器。`
 )
+
+func Models() []string { return []string{Model, AstraModel} }
+
+func SupportsModel(model string) bool { return model == Model || model == AstraModel }
 
 var ErrSkipped = errors.New("account temporarily unavailable")
 

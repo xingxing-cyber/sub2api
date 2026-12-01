@@ -246,15 +246,16 @@ type ChannelMonitorV2ModelRow struct {
 }
 
 type ChannelMonitorV2MatrixRow struct {
-	Platform     string                       `json:"platform"`
-	GroupID      *int64                       `json:"group_id,omitempty"`
-	GroupName    string                       `json:"group_name,omitempty"`
-	Model        string                       `json:"model,omitempty"`
-	Metrics      ChannelMonitorV2Metric       `json:"metrics"`
-	Health       ChannelMonitorV2Health       `json:"health"`
-	Buckets      []ChannelMonitorV2TrendPoint `json:"buckets"`
-	Intelligence *IntelligenceUptime          `json:"intelligence,omitempty"`
-	Pelican      *PelicanSummary              `json:"pelican,omitempty"`
+	Platform      string                       `json:"platform"`
+	GroupID       *int64                       `json:"group_id,omitempty"`
+	GroupName     string                       `json:"group_name,omitempty"`
+	Model         string                       `json:"model,omitempty"`
+	Metrics       ChannelMonitorV2Metric       `json:"metrics"`
+	Health        ChannelMonitorV2Health       `json:"health"`
+	Buckets       []ChannelMonitorV2TrendPoint `json:"buckets"`
+	Intelligence  *IntelligenceUptime          `json:"intelligence,omitempty"`
+	Pelican       *PelicanSummary              `json:"pelican,omitempty"`
+	PelicanModels []*PelicanSummary            `json:"pelican_models,omitempty"`
 }
 
 type ChannelMonitorV2Matrix struct {

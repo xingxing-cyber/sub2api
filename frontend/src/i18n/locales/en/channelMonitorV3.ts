@@ -26,7 +26,8 @@ export default {
     pelican: {
       title: 'Cycling pelican test', hourly: 'Hourly', view: 'View artwork & history', artwork: 'Cycling pelican test artwork',
       history: 'Artwork history', previous: 'Showing the previous successful artwork', empty: 'No artwork yet', loadFailed: 'Could not load history. Close and retry.',
-      notice: 'Each group samples a random account supporting GPT-6.2-Sol, trying another after a technical failure and stopping on success. Successful generation is not a quality verdict. All times use Beijing time.',
+      models: 'Test models',
+      notice: 'Each group tests GPT-6.2-Sol and GPT-6.2-Astra independently every hour, sampling eligible accounts and trying another after a technical failure. Successful generation is not a quality verdict. All times use Beijing time.',
       states: { success: 'Generated', failed: 'Round failed', incomplete: 'Round incomplete', unavailable: 'No eligible accounts', running: 'Testing', pending: 'Awaiting test', stale: 'Test expired' },
     },
     successRate: 'Availability',

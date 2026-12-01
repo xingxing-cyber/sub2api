@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"github.com/Wei-Shaw/sub2api/internal/pelican"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -29,7 +30,12 @@ func (h *ChannelMonitorV2Handler) PelicanHistory(c *gin.Context) {
 			return
 		}
 	}
-	result, err := h.service.PelicanHistory(c.Request.Context(), id, filter)
+	model := c.DefaultQuery("model", pelican.Model)
+	if !pelican.SupportsModel(model) {
+		response.BadRequest(c, "unsupported pelican model")
+		return
+	}
+	result, err := h.service.PelicanHistory(c.Request.Context(), id, filter, model)
 	if err != nil {
 		response.NotFound(c, "pelican history unavailable")
 		return

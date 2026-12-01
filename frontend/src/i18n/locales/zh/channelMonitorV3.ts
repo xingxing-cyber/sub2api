@@ -26,7 +26,8 @@ export default {
     pelican: {
       title: '鹈鹕骑车测试', hourly: '每小时一次', view: '查看作品与历史', artwork: '鹈鹕骑自行车测试作品',
       history: '历史作品', previous: '展示上一次成功作品', empty: '暂无作品', loadFailed: '历史记录加载失败，请关闭后重试',
-      notice: '每个分组随机抽测支持 GPT-6.2-Sol 的账号，技术失败后更换账号，成功即展示作品。生成成功不代表未降智，画面质量请结合原始作品判断。时间均为北京时间。',
+      models: '测试模型',
+      notice: '每个分组分别测试 GPT-6.2-Sol 与 GPT-6.2-Astra，各自每小时随机抽测支持该模型的账号，技术失败后更换账号，成功即展示作品。生成成功不代表未降智，画面质量请结合原始作品判断。时间均为北京时间。',
       states: { success: '生成成功', failed: '本轮测试失败', incomplete: '本轮未完成', unavailable: '无可用测试账号', running: '检测中', pending: '等待检测', stale: '检测已过期' },
     },
     successRate: '可用率',

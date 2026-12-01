@@ -1,5 +1,11 @@
 <template>
   <section class="mt-4 border-t border-gray-200/70 pt-3 dark:border-dark-700/60" :aria-label="t('channelMonitorV3.pelican.title')">
+    <div v-if="models.length > 1" class="mb-3 grid grid-cols-2 gap-2" :aria-label="t('channelMonitorV3.pelican.models')">
+      <button v-for="item in models" :key="item.model" type="button" class="min-w-0 rounded-lg border px-2 py-2 text-left" :class="item.model === selectedModel ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20' : 'border-gray-200 dark:border-dark-600'" :aria-pressed="item.model === selectedModel" @click="selectModel(item.model)">
+        <span class="block truncate text-[10px] font-semibold text-gray-800 dark:text-gray-100">{{ item.model }}</span>
+        <span class="mt-1 block text-[10px] text-gray-500 dark:text-gray-400">{{ t(`channelMonitorV3.pelican.states.${statusOf(item)}`) }}</span>
+      </button>
+    </div>
     <div class="flex gap-3">
       <button v-if="artwork?.svg" type="button" class="w-20 shrink-0 self-start overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700" :aria-label="t('channelMonitorV3.pelican.view')" @click="openHistory">
         <img :src="svgImage(artwork.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-16 w-full object-contain" />
@@ -9,7 +15,7 @@
           {{ t('channelMonitorV3.pelican.title') }}
           <span class="rounded px-1.5 py-0.5 text-[10px]" :class="statusClass">{{ statusLabel }}</span>
         </div>
-        <p class="mt-1 text-[10px] text-gray-500 dark:text-gray-400">{{ summary?.model || 'gpt-6.2-sol' }} · {{ t('channelMonitorV3.pelican.hourly') }}</p>
+        <p class="mt-1 text-[10px] text-gray-500 dark:text-gray-400">{{ selectedModel }} · {{ t('channelMonitorV3.pelican.hourly') }}</p>
         <p v-if="artwork" class="mt-1 text-[10px] tabular-nums text-gray-500 dark:text-gray-400">{{ time(artwork.checked_at) }} · {{ (artwork.latency_ms / 1000).toFixed(1) }}s</p>
         <p v-if="isPrevious" class="mt-1 text-[10px] text-amber-700 dark:text-amber-400">{{ t('channelMonitorV3.pelican.previous') }}</p>
         <button type="button" class="mt-1 text-[11px] text-primary-600 hover:underline dark:text-primary-400" @click="openHistory">{{ t('channelMonitorV3.pelican.view') }} ↗</button>
@@ -17,7 +23,10 @@
     </div>
     <BaseDialog :show="opened" :title="`${groupName} · ${t('channelMonitorV3.pelican.title')}`" width="normal" :close-on-click-outside="true" @close="closeHistory">
       <div class="space-y-4">
-        <div class="text-xs text-gray-500 dark:text-gray-400">{{ summary?.model || 'gpt-6.2-sol' }} · {{ selected ? time(selected.checked_at) : '—' }} · {{ t('channelMonitorV3.pelican.hourly') }}</div>
+        <div v-if="models.length > 1" class="flex flex-wrap gap-2" :aria-label="t('channelMonitorV3.pelican.models')">
+          <button v-for="item in models" :key="item.model" type="button" class="rounded-lg border px-3 py-2 text-xs" :class="item.model === selectedModel ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20' : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-gray-300'" :aria-pressed="item.model === selectedModel" @click="selectModel(item.model)">{{ item.model }}</button>
+        </div>
+        <div class="text-xs text-gray-500 dark:text-gray-400">{{ selectedModel }} · {{ selected ? time(selected.checked_at) : '—' }} · {{ t('channelMonitorV3.pelican.hourly') }}</div>
         <div v-if="selected?.svg" class="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700">
           <img :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-72 w-full object-contain sm:h-80" />
         </div>
@@ -40,7 +49,7 @@ import DOMPurify from 'dompurify'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { getPelicanHistory, type PelicanRecord, type PelicanSummary } from '@/api/channelMonitorV2'
 
-const props = defineProps<{ summary?: PelicanSummary; groupId?: number; groupName: string; historyLoader?: (id: number, signal?: AbortSignal) => Promise<PelicanRecord[]> }>()
+const props = defineProps<{ summary?: PelicanSummary; summaries?: PelicanSummary[]; groupId?: number; groupName: string; historyLoader?: (id: number, signal?: AbortSignal, model?: string) => Promise<PelicanRecord[]> }>()
 const { t } = useI18n()
 const opened = ref(false)
 const loading = ref(false)
@@ -48,15 +57,19 @@ const error = ref(false)
 const records = ref<PelicanRecord[]>([])
 const selected = ref<PelicanRecord | null>(null)
 let controller: AbortController | null = null
-const artwork = computed(() => props.summary?.artwork)
-const status = computed(() => {
-  const latest = props.summary?.latest
+const selectedModel = ref(props.summaries?.[0]?.model || props.summary?.model || 'gpt-6.2-sol')
+const models = computed(() => props.summaries?.length ? props.summaries : props.summary ? [props.summary] : [])
+const activeSummary = computed(() => models.value.find(item => item.model === selectedModel.value))
+const artwork = computed(() => activeSummary.value?.artwork)
+function statusOf(summary?: PelicanSummary) {
+  const latest = summary?.latest
   if (latest && Date.now() - Date.parse(latest.checked_at) > 2 * 3600_000) return 'stale'
   return latest?.status || 'pending'
-})
+}
+const status = computed(() => statusOf(activeSummary.value))
 const statusLabel = computed(() => t(`channelMonitorV3.pelican.states.${status.value}`))
 const statusClass = computed(() => status.value === 'success' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300')
-const isPrevious = computed(() => artwork.value && props.summary?.latest?.id !== artwork.value.id)
+const isPrevious = computed(() => artwork.value && activeSummary.value?.latest?.id !== artwork.value.id)
 function time(value: string) { return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value)) }
 function recordLabel(item: PelicanRecord) { return t(`channelMonitorV3.pelican.states.${item.status}`) }
 const imageCache = new Map<string, string>()
@@ -73,7 +86,17 @@ function svgImage(svg: string) {
 async function openHistory() {
   if (opened.value) return
   opened.value = true
-  selected.value = artwork.value || props.summary?.latest || null
+  await loadHistory()
+}
+async function selectModel(model: string) {
+  if (selectedModel.value === model) return
+  selectedModel.value = model
+  if (opened.value) await loadHistory()
+}
+async function loadHistory() {
+  controller?.abort()
+  loading.value = false
+  selected.value = artwork.value || activeSummary.value?.latest || null
   records.value = selected.value ? [selected.value] : []
   error.value = false
   if (!props.groupId) return
@@ -81,7 +104,7 @@ async function openHistory() {
   controller = request
   loading.value = true
   try {
-    const result = await (props.historyLoader || getPelicanHistory)(props.groupId, request.signal)
+    const result = await (props.historyLoader || getPelicanHistory)(props.groupId, request.signal, selectedModel.value)
     if (request.signal.aborted) return
     records.value = result
     selected.value = result.find(item => item.id === selected.value?.id) || result.find(item => item.status === 'success') || result[0] || null

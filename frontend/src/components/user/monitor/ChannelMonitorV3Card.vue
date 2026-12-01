@@ -39,7 +39,7 @@
       :countdown-seconds="countdownSeconds"
       :length="timelineLength"
     />
-    <PelicanTest v-if="row.platform === 'openai'" :summary="row.pelican" :group-id="row.group_id" :group-name="groupLabel" :history-loader="historyLoader" />
+    <PelicanTest v-if="row.platform === 'openai'" :summary="row.pelican" :summaries="row.pelican_models" :group-id="row.group_id" :group-name="groupLabel" :history-loader="historyLoader" />
   </article>
 </template>
 
@@ -61,7 +61,7 @@ const props = defineProps<{
   timelineLength: number
   userRateMultiplier?: number | null
   coverage?: MonitorCoverage
-  historyLoader?: (groupId: number, signal?: AbortSignal) => Promise<PelicanRecord[]>
+  historyLoader?: (groupId: number, signal?: AbortSignal, model?: string) => Promise<PelicanRecord[]>
 }>()
 const { t } = useI18n()
 const { statusLabel, statusBadgeClass, providerLabel, providerBadgeClass } = useChannelMonitorFormat()

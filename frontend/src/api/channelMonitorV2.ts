@@ -171,10 +171,12 @@ export interface MonitorMatrixRow {
   buckets: MonitorMatrixBucket[]
   intelligence?: IntelligenceUptime
   pelican?: PelicanSummary
+  pelican_models?: PelicanSummary[]
 }
 
 export interface PelicanRecord {
   id: number
+  model?: string
   checked_at: string
   status: 'running' | 'success' | 'failed' | 'incomplete' | 'unavailable'
   latency_ms: number
@@ -186,8 +188,8 @@ export interface PelicanSummary {
   latest: PelicanRecord | null
   artwork: PelicanRecord | null
 }
-export async function getPelicanHistory(groupId: number, signal?: AbortSignal) {
-  const { data } = await apiClient.get<PelicanRecord[]>(`/channel-monitor-v2/pelican/${groupId}`, { signal })
+export async function getPelicanHistory(groupId: number, signal?: AbortSignal, model = 'gpt-6.2-sol') {
+  const { data } = await apiClient.get<PelicanRecord[]>(`/channel-monitor-v2/pelican/${groupId}`, { signal, params: { model } })
   return data
 }
 

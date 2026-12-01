@@ -9,6 +9,43 @@ const art: PelicanRecord = { id: 1, checked_at: new Date().toISOString(), status
 const mountTest = (props = {}) => mount(PelicanTest, { props: { groupId: 1, groupName: '测试渠道', summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: art, artwork: art }, historyLoader: vi.fn(async () => [art]), ...props }, global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh: { ...zh, common: { loading: '加载中' } } } })], stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show" role="dialog"><slot /></div>' } } } })
 
 describe('PelicanTest', () => {
+  it('keeps model status and history separate when switching an open dialog', async () => {
+    const astraArt = { ...art, id: 3, model: 'gpt-6.2-astra', svg: '<svg><circle r="20"/></svg>' }
+    const loader = vi.fn(async (_id: number, _signal?: AbortSignal, model?: string) => model === 'gpt-6.2-astra' ? [astraArt] : [art])
+    const w = mountTest({ summaries: [
+      { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: { ...art, id: 2, status: 'failed' }, artwork: art },
+      { model: 'gpt-6.2-astra', interval_seconds: 3600, latest: astraArt, artwork: astraArt }
+    ], historyLoader: loader })
+    expect(w.text()).toContain('本轮测试失败')
+    expect(w.text()).toContain('生成成功')
+    await w.find('button[aria-label="查看作品与历史"]').trigger('click')
+    await flushPromises()
+    expect(loader.mock.calls[0]?.[2]).toBe('gpt-6.2-sol')
+    const astraButton = w.findAll('[role="dialog"] button').find(b => b.text() === 'gpt-6.2-astra')!
+    await astraButton.trigger('click')
+    await flushPromises()
+    expect(loader.mock.calls[1]?.[2]).toBe('gpt-6.2-astra')
+    expect(decodeURIComponent(w.find('[role="dialog"] img').attributes('src'))).toContain('r="20"')
+    expect(w.find('[role="dialog"]').text()).not.toContain('本轮测试失败')
+    w.unmount()
+  })
+
+  it('ignores a previous model response arriving after switching', async () => {
+    let resolveSol!: (records: PelicanRecord[]) => void
+    const loader = vi.fn((_id: number, _signal?: AbortSignal, model?: string) => model === 'gpt-6.2-sol' ? new Promise<PelicanRecord[]>(resolve => { resolveSol = resolve }) : Promise.resolve([]))
+    const w = mountTest({ summaries: [
+      { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: art, artwork: art },
+      { model: 'gpt-6.2-astra', interval_seconds: 3600, latest: null, artwork: null }
+    ], historyLoader: loader })
+    await w.find('button[aria-label="查看作品与历史"]').trigger('click')
+    await w.findAll('[role="dialog"] button').find(b => b.text() === 'gpt-6.2-astra')!.trigger('click')
+    await flushPromises()
+    resolveSol([art])
+    await flushPromises()
+    expect(w.find('[role="dialog"] img').exists()).toBe(false)
+    expect(w.find('[role="dialog"]').text()).toContain('暂无作品')
+    w.unmount()
+  })
   it('opens history in a dialog and isolates artwork in img', async () => {
     const loader = vi.fn(async () => [art])
     const w = mountTest({ historyLoader: loader })
