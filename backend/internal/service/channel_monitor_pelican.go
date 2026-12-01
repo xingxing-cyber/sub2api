@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"time"
 
@@ -99,6 +100,12 @@ func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, gro
 	}
 	result := pelican.Result{Status: "incomplete", Attempts: []pelican.Attempt{}}
 	defer func() {
+		for _, attempt := range result.Attempts {
+			if attempt.Error != "" {
+				slog.Warn("pelican: account probe failed", "group_id", group.ID, "account_id", attempt.AccountID, "reason", attempt.Error)
+			}
+		}
+		slog.Info("pelican: round completed", "group_id", group.ID, "status", result.Status, "attempts", len(result.Attempts))
 		attempts, _ := json.Marshal(result.Attempts)
 		saveCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
 		defer done()
@@ -217,19 +224,32 @@ func (s *ChannelMonitorIntelligence) pelicanAccountRequest(ctx context.Context, 
 	// unrelated user's wallet, retries a different group, or exposes credentials.
 	_, err := s.accountTest.openaiGatewayService.Forward(ctx, c, a, body)
 	if err != nil {
-		return "", err
+		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			return "", pelican.Failure("request_timeout")
+		}
+		return "", pelican.Failure("upstream_request_failed")
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if w.Code < 200 || w.Code >= 300 {
-		return "", errors.New("upstream request failed")
+		return "", pelican.Failure(fmt.Sprintf("upstream_http_%d", w.Code))
 	}
 	raw, err := io.ReadAll(io.LimitReader(w.Body, 512*1024+1))
 	if err != nil {
 		return "", err
 	}
-	return pelican.ResponseText(raw)
+	text, err := pelican.ResponseText(raw)
+	if err != nil {
+		if strings.Contains(err.Error(), "response incomplete") {
+			return "", pelican.Failure("response_incomplete")
+		}
+		if strings.Contains(err.Error(), "empty artwork") {
+			return "", pelican.Failure("response_empty_artwork")
+		}
+		return "", pelican.Failure("response_invalid_json")
+	}
+	return text, nil
 }
 
 func (s *ChannelMonitorIntelligence) attachPelican(ctx context.Context, m *ChannelMonitorV2Matrix) error {

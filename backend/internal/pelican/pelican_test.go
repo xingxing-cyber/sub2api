@@ -39,6 +39,30 @@ func TestValidateSVG(t *testing.T) {
 	}
 }
 
+func TestSVGAccessibleMetadataIsNotATechnicalFailure(t *testing.T) {
+	raw := `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" aria-label="鹈鹕骑车" viewBox="0 0 620 380"><title id="title">Pelican</title><desc id="desc">Cycling</desc><circle r="10"><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="2s" repeatCount="indefinite"/></circle></svg>`
+	clean, err := ValidateSVG(raw)
+	if err != nil {
+		t.Fatalf("safe accessibility metadata rejected: %v", err)
+	}
+	if !strings.Contains(clean, `role="img"`) || !strings.Contains(clean, `aria-labelledby="title desc"`) {
+		t.Fatal("lost accessible metadata")
+	}
+}
+
+func TestDiagnosticCodesDoNotLeakUpstreamSecrets(t *testing.T) {
+	r := Run(context.Background(), []int64{1}, func(context.Context, int64) (string, error) {
+		return "", errors.New("secret-token-at-upstream.example")
+	})
+	if len(r.Attempts) != 1 || r.Attempts[0].Error != "upstream_request_failed" {
+		t.Fatalf("unsafe failure %+v", r)
+	}
+	r = Run(context.Background(), []int64{1}, func(context.Context, int64) (string, error) { return `<svg><script/></svg>`, nil })
+	if r.Attempts[0].Error != "svg_unsupported_element" {
+		t.Fatalf("missing SVG failure %+v", r)
+	}
+}
+
 func TestRunStopsAtFirstRenderableArtworkWithoutJudgingQuality(t *testing.T) {
 	seen := map[int64]int{}
 	calls := 0

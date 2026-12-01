@@ -26,6 +26,23 @@ const (
 
 var ErrSkipped = errors.New("account temporarily unavailable")
 
+// Failure stores a bounded diagnostic category, never an upstream URL, token
+// or raw error body. It is for administrator logs and is not public artwork.
+type Failure string
+
+func (f Failure) Error() string { return string(f) }
+
+func failureCode(err error) string {
+	var failure Failure
+	if errors.As(err, &failure) {
+		return string(failure)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "request_timeout"
+	}
+	return "upstream_request_failed"
+}
+
 type Attempt struct {
 	AccountID int64  `json:"account_id"`
 	Error     string `json:"error,omitempty"`
@@ -78,10 +95,13 @@ func Run(ctx context.Context, candidates []int64, probe func(context.Context, in
 		clean := ""
 		if err == nil {
 			clean, err = ValidateSVG(raw)
+			if err != nil {
+				err = Failure(svgFailureCode(err))
+			}
 		}
 		a := Attempt{AccountID: id}
 		if err != nil {
-			a.Error = "request_or_svg_failed"
+			a.Error = failureCode(err)
 			r.Attempts = append(r.Attempts, a)
 			continue
 		}
@@ -96,6 +116,28 @@ func Run(ctx context.Context, candidates []int64, probe func(context.Context, in
 		r.Status = "incomplete"
 	}
 	return r
+}
+
+func svgFailureCode(err error) string {
+	message := err.Error()
+	for _, pair := range [][2]string{
+		{"unsupported SVG attribute", "svg_unsupported_attribute"},
+		{"unsupported SVG element", "svg_unsupported_element"},
+		{"SVG size invalid", "svg_size_invalid"},
+		{"SVG too large", "svg_size_invalid"},
+		{"external SVG", "svg_external_reference"},
+		{"foreign SVG", "svg_foreign_namespace"},
+		{"unsafe SVG animation", "svg_unsafe_animation"},
+		{"event-based animation", "svg_event_animation"},
+		{"invalid viewBox", "svg_invalid_viewbox"},
+		{"empty SVG", "svg_empty"},
+		{"XML directives", "svg_xml_directive"},
+	} {
+		if strings.HasPrefix(message, pair[0]) {
+			return pair[1]
+		}
+	}
+	return "svg_invalid_xml"
 }
 
 // ResponseText accepts only a completed assistant response, not reasoning text.
@@ -139,7 +181,7 @@ func ResponseText(raw []byte) (string, error) {
 }
 
 var tags = strings.Fields("svg g path rect circle ellipse line polyline polygon text tspan defs linearGradient radialGradient stop clipPath mask pattern use title desc animate animateTransform animateMotion mpath")
-var attributes = strings.Fields("id x y x1 x2 y1 y2 cx cy r rx ry d points width height viewBox preserveAspectRatio fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset stroke-miterlimit opacity transform font-size font-family font-weight text-anchor dominant-baseline letter-spacing offset stop-color stop-opacity gradientUnits gradientTransform spreadMethod clip-path clip-rule mask maskUnits maskContentUnits patternUnits patternContentUnits patternTransform href attributeName attributeType type from to by values keyTimes keySplines keyPoints calcMode dur begin end repeatCount repeatDur additive accumulate restart rotate path xmlns")
+var attributes = strings.Fields("id role aria-label aria-labelledby aria-describedby aria-hidden focusable x y x1 x2 y1 y2 cx cy r rx ry d points width height viewBox preserveAspectRatio fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset stroke-miterlimit opacity transform font-size font-family font-weight text-anchor dominant-baseline letter-spacing offset stop-color stop-opacity gradientUnits gradientTransform spreadMethod clip-path clip-rule mask maskUnits maskContentUnits patternUnits patternContentUnits patternTransform href attributeName attributeType type from to by values keyTimes keySplines keyPoints calcMode dur begin end repeatCount repeatDur additive accumulate restart rotate path xmlns")
 
 func contains(list []string, value string) bool {
 	for _, item := range list {
