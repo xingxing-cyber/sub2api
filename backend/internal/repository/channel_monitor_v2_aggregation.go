@@ -241,12 +241,16 @@ INSERT INTO channel_monitor_v2_latency_histograms_1m (
   bucket_start, platform, group_id, model, user_id, metric, upper_bound_ms, sample_count
 )
 SELECT date_trunc('minute', ul.created_at), %s, COALESCE(ul.group_id, 0), %s,
-       audience.user_id, latency.metric, %s, COUNT(*)
+       audience.user_id, latency.metric,
+       CASE WHEN latency.metric='output_tps' THEN latency.value_ms ELSE %s END, COUNT(*)
 FROM usage_logs ul
 LEFT JOIN groups g ON g.id = ul.group_id
 LEFT JOIN accounts a ON a.id = ul.account_id
 CROSS JOIN LATERAL (VALUES (0::bigint), (ul.user_id)) audience(user_id)
-CROSS JOIN LATERAL (VALUES ('ttft'::text, ul.first_token_ms), ('duration'::text, ul.duration_ms)) latency(metric, value_ms)
+CROSS JOIN LATERAL (VALUES ('ttft'::text, ul.first_token_ms), ('duration'::text, ul.duration_ms),
+ ('output_tps'::text, CASE WHEN ul.stream AND ul.output_tokens >= 20 AND ul.first_token_ms IS NOT NULL
+   AND ul.duration_ms > ul.first_token_ms AND ul.first_token_ms >= 0 AND COALESCE(ul.image_count,0)=0
+   THEN LEAST(100000, CEIL(ul.output_tokens * 1000.0 / NULLIF(ul.duration_ms-ul.first_token_ms,0) / 5) * 5)::integer END)) latency(metric, value_ms)
 WHERE ul.created_at >= $1 AND ul.created_at < $2
   AND audience.user_id IS NOT NULL AND latency.value_ms IS NOT NULL AND latency.value_ms >= 0
   AND ` + channelMonitorV2UsageSampleFilterUL + `

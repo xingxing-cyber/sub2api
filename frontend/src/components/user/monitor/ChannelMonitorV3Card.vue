@@ -1,11 +1,11 @@
 <template>
-  <article class="group relative z-0 glass-card flex min-h-[286px] flex-col overflow-visible rounded-[24px] p-5 text-left hover:z-20">
-    <header class="flex items-start gap-3">
+  <article class="channel-v3-card group relative z-0 glass-card flex min-h-[286px] flex-col overflow-visible rounded-[24px] p-5 text-left hover:z-20">
+    <header class="flex min-h-[76px] items-start gap-3">
       <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl ring-1 ring-black/5 dark:ring-white/10" :class="providerGradient(row.platform)">
         <ProviderIcon :provider="row.platform" :size="20" />
       </span>
       <div class="min-w-0 flex-1">
-        <div class="truncate text-base font-semibold text-gray-900 dark:text-gray-100">{{ groupLabel }}</div>
+        <div class="break-words text-base font-semibold text-gray-900 dark:text-gray-100">{{ groupLabel }}</div>
         <div class="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
           <span class="rounded-md px-1.5 py-0.5 text-[10px] font-medium" :class="providerBadgeClass(row.platform)">{{ providerLabel(row.platform) }}</span>
           <span class="rounded-md bg-primary-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-primary-700 dark:bg-dark-700 dark:text-gray-300">{{ t('channelMonitorV3.userRate') }} {{ formattedUserRate }}</span>
@@ -14,7 +14,7 @@
       <span class="shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold" :class="statusClass">{{ statusText }}</span>
     </header>
 
-    <div class="mt-5 grid grid-cols-3 gap-2">
+    <div class="mt-5 grid grid-cols-2 gap-2">
       <div class="rounded-2xl border border-slate-200/80 bg-slate-50/85 p-3 dark:border-dark-700/50 dark:bg-dark-900/40">
         <div class="text-[10px] font-semibold uppercase tracking-wider text-gray-400">{{ t('channelMonitorV3.cacheRate') }}</div>
         <div class="mt-1.5 font-mono text-lg font-bold tabular-nums text-gray-900 dark:text-gray-100">{{ cacheRate }}</div>
@@ -27,6 +27,10 @@
         <div class="text-[10px] font-semibold uppercase tracking-wider text-gray-400">{{ t('channelMonitorV3.ttft') }}</div>
         <div class="mt-1.5 font-mono text-lg font-bold tabular-nums text-gray-900 dark:text-gray-100">{{ ttft }}</div>
       </div>
+      <div class="rounded-2xl border border-slate-200/80 bg-slate-50/85 p-3 dark:border-dark-700/50 dark:bg-dark-900/40">
+        <div class="text-[10px] font-semibold tracking-wider text-gray-400" :title="t('channelMonitorV3.outputSpeedHelp')">{{ t('channelMonitorV3.outputSpeed') }}</div>
+        <div class="mt-1.5 font-mono text-lg font-bold tabular-nums text-gray-900 dark:text-gray-100">{{ outputSpeed }}<span v-if="outputSpeed !== '—'" class="ml-1 text-[10px] font-normal">tok/s</span></div>
+      </div>
     </div>
 
     <ChannelMonitorV3Timeline
@@ -35,7 +39,7 @@
       :countdown-seconds="countdownSeconds"
       :length="timelineLength"
     />
-    <IntelligenceUptime v-if="row.platform === 'openai'" :uptime="row.intelligence" :coverage="coverage" />
+    <PelicanTest v-if="row.platform === 'openai'" :summary="row.pelican" :group-id="row.group_id" :group-name="groupLabel" :history-loader="historyLoader" />
   </article>
 </template>
 
@@ -43,13 +47,13 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { MonitorStatus } from '@/api/admin/channelMonitor'
-import type { MonitorMatrixRow, MonitorCoverage } from '@/api/channelMonitorV2'
+import type { MonitorMatrixRow, MonitorCoverage, PelicanRecord } from '@/api/channelMonitorV2'
 import { availabilityTextClass, formatMonitorMs, formatMonitorPercent } from '@/features/channel-monitor-v2/monitorFormat'
 import { timelineHealthState } from '@/features/channel-monitor-v2/timelineHealth'
 import { providerGradient, useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import ProviderIcon from './ProviderIcon.vue'
 import ChannelMonitorV3Timeline from './ChannelMonitorV3Timeline.vue'
-import IntelligenceUptime from './IntelligenceUptime.vue'
+import PelicanTest from './PelicanTest.vue'
 
 const props = defineProps<{
   row: MonitorMatrixRow
@@ -57,6 +61,7 @@ const props = defineProps<{
   timelineLength: number
   userRateMultiplier?: number | null
   coverage?: MonitorCoverage
+  historyLoader?: (groupId: number, signal?: AbortSignal) => Promise<PelicanRecord[]>
 }>()
 const { t } = useI18n()
 const { statusLabel, statusBadgeClass, providerLabel, providerBadgeClass } = useChannelMonitorFormat()
@@ -83,6 +88,10 @@ const availabilityPercent = computed(() => (1 - latestMetrics.value.error_rate) 
 const successRate = computed(() => formatMonitorPercent(availabilityPercent.value / 100))
 const availabilityClass = computed(() => availabilityTextClass(availabilityPercent.value))
 const ttft = computed(() => formatMonitorMs(latestMetrics.value.ttft.p50_ms))
+const outputSpeed = computed(() => {
+  const value = latestMetrics.value.output_tps
+  return value != null && Number.isFinite(value) && value > 0 ? value.toFixed(0) : '—'
+})
 const monitorStatus = computed<MonitorStatus | null>(() => {
   const state = timelineHealthState(latestMetrics.value, latestHealth.value)
   if (state === 'healthy') return 'operational'
@@ -95,3 +104,10 @@ const statusClass = computed(() => monitorStatus.value
   ? statusBadgeClass(monitorStatus.value)
   : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300')
 </script>
+
+<style scoped>
+.channel-v3-card { height: 100%; }
+@supports (grid-template-rows: subgrid) {
+  .channel-v3-card { display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 0; }
+}
+</style>

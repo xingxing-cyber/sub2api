@@ -1,0 +1,50 @@
+import { describe, it, expect, vi } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import PelicanTest from '../PelicanTest.vue'
+import zh from '@/i18n/locales/zh/channelMonitorV3'
+import type { PelicanRecord } from '@/api/channelMonitorV2'
+
+const art: PelicanRecord = { id: 1, checked_at: new Date().toISOString(), status: 'success', latency_ms: 8500, svg: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>' }
+const mountTest = (props = {}) => mount(PelicanTest, { props: { groupId: 1, groupName: '测试渠道', summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: art, artwork: art }, historyLoader: vi.fn(async () => [art]), ...props }, global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh: { ...zh, common: { loading: '加载中' } } } })], stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show" role="dialog"><slot /></div>' } } } })
+
+describe('PelicanTest', () => {
+  it('opens history in a dialog and isolates artwork in img', async () => {
+    const loader = vi.fn(async () => [art])
+    const w = mountTest({ historyLoader: loader })
+    expect(w.text()).toContain('生成成功')
+    expect(w.find('[role="dialog"]').exists()).toBe(false)
+    await w.find('button').trigger('click')
+    await flushPromises()
+    expect(loader).toHaveBeenCalledOnce()
+    expect(w.find('[role="dialog"]').exists()).toBe(true)
+    expect(w.find('svg').exists()).toBe(false)
+    expect(w.find('img').attributes('src')).toMatch(/^data:image\/svg\+xml/)
+    expect(w.text()).not.toContain('尝试 1 次')
+    w.unmount()
+  })
+  it('shows failed round separately from retained artwork', () => {
+    const failed = { ...art, id: 2, status: 'failed', svg: undefined }
+    const w = mountTest({ summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: failed, artwork: art } })
+    expect(w.text()).toContain('本轮测试失败')
+    expect(w.text()).toContain('展示上一次成功作品')
+    expect(w.find('img').exists()).toBe(true)
+    w.unmount()
+  })
+  it('removes executable SVG content', () => {
+    const unsafe = { ...art, svg: '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><circle r="10"/></svg>' }
+    const w = mountTest({ summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: unsafe, artwork: unsafe } })
+    const source = decodeURIComponent(w.find('img').attributes('src'))
+    expect(source).not.toContain('<script')
+    expect(source).not.toContain('onload')
+    w.unmount()
+  })
+  it('keeps declarative SVG animation in the isolated image', () => {
+    const animated = { ...art, svg: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="2s" repeatCount="indefinite" /></circle></svg>' }
+    const w = mountTest({ summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: animated, artwork: animated } })
+    const source = decodeURIComponent(w.find('img').attributes('src'))
+    expect(source).toContain('animateTransform')
+    expect(source).toContain('attributeName="transform"')
+    w.unmount()
+  })
+})

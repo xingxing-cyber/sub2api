@@ -47,6 +47,8 @@ export interface MonitorMetric {
   cache_rate_denominator: number
   ttft: LatencyMetric
   duration: LatencyMetric
+  /** Median per-request output speed, upper 5 tok/s histogram bin. */
+  output_tps?: number | null
   upstream_affected_requests?: number
   upstream_attempt_count?: number
 }
@@ -168,6 +170,25 @@ export interface MonitorMatrixRow {
   health: MonitorHealth
   buckets: MonitorMatrixBucket[]
   intelligence?: IntelligenceUptime
+  pelican?: PelicanSummary
+}
+
+export interface PelicanRecord {
+  id: number
+  checked_at: string
+  status: 'running' | 'success' | 'failed' | 'incomplete' | 'unavailable'
+  latency_ms: number
+  svg?: string
+}
+export interface PelicanSummary {
+  model: string
+  interval_seconds: number
+  latest: PelicanRecord | null
+  artwork: PelicanRecord | null
+}
+export async function getPelicanHistory(groupId: number, signal?: AbortSignal) {
+  const { data } = await apiClient.get<PelicanRecord[]>(`/channel-monitor-v2/pelican/${groupId}`, { signal })
+  return data
 }
 
 export type IntelligenceStatus = 'green' | 'yellow' | 'red' | 'unknown' | 'stale'

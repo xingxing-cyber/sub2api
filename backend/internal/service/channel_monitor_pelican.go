@@ -1,0 +1,297 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pelican"
+	"github.com/gin-gonic/gin"
+	"github.com/lib/pq"
+)
+
+type PelicanRecord struct {
+	ID        int64     `json:"id"`
+	CheckedAt time.Time `json:"checked_at"`
+	Status    string    `json:"status"`
+	LatencyMs int       `json:"latency_ms"`
+	SVG       string    `json:"svg,omitempty"`
+}
+type PelicanSummary struct {
+	Model           string         `json:"model"`
+	IntervalSeconds int            `json:"interval_seconds"`
+	Latest          *PelicanRecord `json:"latest"`
+	Artwork         *PelicanRecord `json:"artwork"`
+}
+
+// tickPelican replaces only group-level candy checks. Explicitly enabled
+// per-account diagnostics in the admin account page retain their own schedule.
+func (s *ChannelMonitorIntelligence) tickPelican() {
+	if s.db == nil || s.settings == nil || s.accountTest == nil || !s.settings.GetChannelMonitorRuntime(s.ctx).PassiveAggregationAllowed() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 25*time.Minute)
+	defer cancel()
+	cfg, err := s.v2.GetConfig(ctx)
+	if err != nil || cfg == nil || !cfg.Enabled {
+		return
+	}
+	enabled := false
+	for _, p := range cfg.Platforms {
+		if p.Platform == PlatformOpenAI && p.Enabled {
+			enabled = true
+		}
+	}
+	if !enabled {
+		return
+	}
+	release, ok := tryAcquireSingletonLeaderLock(ctx, nil, s.db, "xingxing-pelican", s.owner, 26*time.Minute)
+	if !ok {
+		return
+	}
+	defer release()
+	groups, err := s.repo.ListGroups(ctx, cfg.GroupIDs)
+	if err != nil {
+		return
+	}
+	// Interrupted processes do not leave permanently running records.
+	_, _ = s.db.ExecContext(ctx, `UPDATE xingxing_pelican_rounds SET status='incomplete' WHERE status='running' AND checked_at<NOW()-INTERVAL '25 minutes'`)
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for _, group := range groups {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		}
+		wg.Add(1)
+		go func(g IntelligenceGroup) { defer wg.Done(); defer func() { <-sem }(); s.runPelicanGroup(ctx, g) }(group)
+	}
+	wg.Wait()
+	// At most 24 hourly records per group. Artwork retention is independent of
+	// the passive monitor range; backups can still preserve older records.
+	_, err = s.db.ExecContext(ctx, `DELETE FROM xingxing_pelican_rounds p USING (SELECT id,ROW_NUMBER() OVER(PARTITION BY group_id ORDER BY slot DESC) n FROM xingxing_pelican_rounds) old WHERE p.id=old.id AND old.n>24`)
+	if err != nil && ctx.Err() == nil {
+		slog.Warn("pelican: retention failed", "error", err)
+	}
+}
+
+func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, group IntelligenceGroup) {
+	ctx, cancel := context.WithTimeout(parent, pelican.RoundTimeout)
+	defer cancel()
+	var roundID int64
+	err := s.db.QueryRowContext(ctx, `INSERT INTO xingxing_pelican_rounds(group_id,slot,status) VALUES($1,$2,'running') ON CONFLICT(group_id,slot) DO NOTHING RETURNING id`, group.ID, time.Now().UTC().Truncate(pelican.Interval)).Scan(&roundID)
+	if err == sql.ErrNoRows {
+		return
+	}
+	if err != nil {
+		slog.Warn("pelican: claim failed", "group_id", group.ID, "error", err)
+		return
+	}
+	result := pelican.Result{Status: "incomplete", Attempts: []pelican.Attempt{}}
+	defer func() {
+		attempts, _ := json.Marshal(result.Attempts)
+		saveCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		_, err := s.db.ExecContext(saveCtx, `UPDATE xingxing_pelican_rounds SET status=$2,checked_at=NOW(),svg=$3,latency_ms=$4,attempts=$5 WHERE id=$1`, roundID, result.Status, result.SVG, result.LatencyMs, string(attempts))
+		if err != nil {
+			slog.Warn("pelican: save failed", "group_id", group.ID, "error", err)
+		}
+	}()
+	accounts, err := s.accountTest.accountRepo.ListSchedulableByGroupIDAndPlatform(ctx, group.ID, PlatformOpenAI)
+	if err != nil {
+		return
+	}
+	ids := make([]int64, 0, len(accounts))
+	for i := range accounts {
+		if pelicanAccountInGroup(&accounts[i], group.ID) {
+			ids = append(ids, accounts[i].ID)
+		}
+	}
+	if len(ids) == 0 {
+		result.Status = "unavailable"
+		return
+	}
+	credential, err := s.resolveKey(ctx, group)
+	if err != nil {
+		return
+	}
+	key, err := s.keys.apiKeyRepo.GetByKey(ctx, credential)
+	if err != nil || key == nil || key.GroupID == nil || *key.GroupID != group.ID {
+		return
+	}
+	result = pelican.Run(ctx, ids, func(attempt context.Context, id int64) (string, error) {
+		account, err := s.accountTest.accountRepo.GetByID(attempt, id)
+		if err != nil || !pelicanAccountInGroup(account, group.ID) {
+			return "", pelican.ErrSkipped
+		}
+		gateway := s.accountTest.openaiGatewayService
+		if gateway == nil {
+			return "", pelican.ErrSkipped
+		}
+		account = gateway.recheckSelectedOpenAIAccountFromDB(attempt, account, &group.ID, PlatformOpenAI, pelican.Model, false, "")
+		if !pelicanAccountInGroup(account, group.ID) {
+			return "", pelican.ErrSkipped
+		}
+		if gateway.concurrencyService != nil {
+			slot, err := gateway.concurrencyService.AcquireAccountSlot(attempt, account.ID, account.Concurrency)
+			if err != nil || slot == nil || !slot.Acquired {
+				return "", pelican.ErrSkipped
+			}
+			defer slot.ReleaseFunc()
+		}
+		return s.pelicanAccountRequest(attempt, account, key)
+	})
+}
+
+func pelicanAccountInGroup(a *Account, groupID int64) bool {
+	if a == nil || a.Platform != PlatformOpenAI || !a.IsSchedulable() || !a.IsModelSupported(pelican.Model) {
+		return false
+	}
+	for _, id := range a.GroupIDs {
+		if id == groupID {
+			return true
+		}
+	}
+	return false
+}
+
+type pelicanResponseWriter struct {
+	*httptest.ResponseRecorder
+	limit int
+}
+
+func (w *pelicanResponseWriter) Write(p []byte) (int, error) {
+	if w.Body.Len()+len(p) > w.limit {
+		return 0, errors.New("pelican response too large")
+	}
+	return w.ResponseRecorder.Write(p)
+}
+func (w *pelicanResponseWriter) WriteString(p string) (int, error) { return w.Write([]byte(p)) }
+
+func (s *ChannelMonitorIntelligence) pelicanAccountRequest(ctx context.Context, a *Account, key *APIKey) (string, error) {
+	body, _ := json.Marshal(map[string]any{"model": pelican.Model, "input": pelican.Prompt, "reasoning": map[string]string{"effort": "medium"}, "max_output_tokens": 8000, "stream": false, "store": false, "tools": []any{}, "tool_choice": "none"})
+	w := &pelicanResponseWriter{ResponseRecorder: httptest.NewRecorder(), limit: 512 * 1024}
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body)).WithContext(ctx)
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Request.Header.Set("User-Agent", "sub2api-pelican-probe/1.0")
+	c.Set("api_key", key)
+	// Direct internal forwarding pins the selected account. It never charges an
+	// unrelated user's wallet, retries a different group, or exposes credentials.
+	_, err := s.accountTest.openaiGatewayService.Forward(ctx, c, a, body)
+	if err != nil {
+		return "", err
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if w.Code < 200 || w.Code >= 300 {
+		return "", errors.New("upstream request failed")
+	}
+	raw, err := io.ReadAll(io.LimitReader(w.Body, 512*1024+1))
+	if err != nil {
+		return "", err
+	}
+	return pelican.ResponseText(raw)
+}
+
+func (s *ChannelMonitorIntelligence) attachPelican(ctx context.Context, m *ChannelMonitorV2Matrix) error {
+	if m == nil || s.db == nil {
+		return nil
+	}
+	ids := []int64{}
+	for _, r := range m.Items {
+		if r.Platform == PlatformOpenAI && r.GroupID != nil {
+			ids = append(ids, *r.GroupID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT g.id,p.id,p.checked_at,p.status,p.latency_ms,a.id,a.checked_at,a.svg,a.latency_ms
+	 FROM groups g LEFT JOIN LATERAL (SELECT id,checked_at,status,latency_ms FROM xingxing_pelican_rounds WHERE group_id=g.id ORDER BY slot DESC LIMIT 1) p ON TRUE
+	 LEFT JOIN LATERAL (SELECT id,checked_at,svg,latency_ms FROM xingxing_pelican_rounds WHERE group_id=g.id AND status='success' ORDER BY slot DESC LIMIT 1) a ON TRUE WHERE g.id=ANY($1)`, pq.Array(ids))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	summaries := map[int64]*PelicanSummary{}
+	for rows.Next() {
+		var groupID int64
+		var id, latency, aid, alatency sql.NullInt64
+		var at, aat sql.NullTime
+		var status, svg sql.NullString
+		if err := rows.Scan(&groupID, &id, &at, &status, &latency, &aid, &aat, &svg, &alatency); err != nil {
+			return err
+		}
+		v := &PelicanSummary{Model: pelican.Model, IntervalSeconds: 3600}
+		if id.Valid {
+			v.Latest = &PelicanRecord{ID: id.Int64, CheckedAt: at.Time, Status: status.String, LatencyMs: int(latency.Int64)}
+			if v.Latest.Status == "running" && time.Since(at.Time) > 25*time.Minute {
+				v.Latest.Status = "incomplete"
+			}
+		}
+		if aid.Valid {
+			v.Artwork = &PelicanRecord{ID: aid.Int64, CheckedAt: aat.Time, Status: "success", SVG: svg.String, LatencyMs: int(alatency.Int64)}
+		}
+		summaries[groupID] = v
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range m.Items {
+		if m.Items[i].GroupID != nil {
+			m.Items[i].Pelican = summaries[*m.Items[i].GroupID]
+		}
+	}
+	return nil
+}
+
+func (s *ChannelMonitorV2Service) PelicanHistory(ctx context.Context, groupID int64, filter ChannelMonitorV2Filter) ([]PelicanRecord, error) {
+	cfg, err := s.getEnabledConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	allowed := !filter.RestrictGroups
+	for _, id := range filter.AllowedGroupIDs {
+		if id == groupID {
+			allowed = true
+		}
+	}
+	configured := len(cfg.GroupIDs) == 0
+	for _, id := range cfg.GroupIDs {
+		if id == groupID {
+			configured = true
+		}
+	}
+	if !allowed || !configured || s.intelligence == nil || s.intelligence.db == nil {
+		return nil, errors.New("pelican group unavailable")
+	}
+	rows, err := s.intelligence.db.QueryContext(ctx, `SELECT p.id,p.checked_at,p.status,p.latency_ms,p.svg FROM xingxing_pelican_rounds p JOIN groups g ON g.id=p.group_id WHERE p.group_id=$1 AND g.deleted_at IS NULL AND g.platform='openai' AND g.status='active' ORDER BY p.slot DESC LIMIT 24`, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PelicanRecord{}
+	for rows.Next() {
+		var p PelicanRecord
+		if err := rows.Scan(&p.ID, &p.CheckedAt, &p.Status, &p.LatencyMs, &p.SVG); err != nil {
+			return nil, err
+		}
+		if p.Status == "running" && time.Since(p.CheckedAt) > 25*time.Minute {
+			p.Status = "incomplete"
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}

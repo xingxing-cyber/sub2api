@@ -1,0 +1,280 @@
+// Package pelican implements a bounded visual probe without grading artwork.
+package pelican
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"math/rand/v2"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	Model          = "gpt-6.2-sol"
+	Interval       = time.Hour
+	AttemptTimeout = 90 * time.Second
+	RoundTimeout   = 12 * time.Minute
+	MaxSVGBytes    = 64 * 1024
+	Prompt         = `用 SVG 绘制一只鹈鹕骑自行车的 2D 动画。鹈鹕必须有可辨认的长喙和喉囊；自行车有两个车轮、车架、车把、车座和脚踏。画出合理的骑乘姿势，双脚交替踩踏，车轮旋转。仅输出一个完整 SVG，设置 viewBox；使用 SVG animate/animateTransform 实现动画。不要输出 HTML、Markdown、JavaScript、style 标签、外部图片、字体或链接。所有样式使用 SVG 属性，不使用事件处理器。`
+)
+
+var ErrSkipped = errors.New("account temporarily unavailable")
+
+type Attempt struct {
+	AccountID int64  `json:"account_id"`
+	Error     string `json:"error,omitempty"`
+}
+
+type Result struct {
+	Status    string
+	SVG       string
+	LatencyMs int
+	Attempts  []Attempt
+}
+
+// Each distinct candidate is tried at most once. Infrastructure skips/timeouts
+// at the round boundary must never be reported as all candidates failing.
+func Run(ctx context.Context, candidates []int64, probe func(context.Context, int64) (string, error)) Result {
+	ids := make([]int64, 0, len(candidates))
+	seen := map[int64]bool{}
+	for _, id := range candidates {
+		if id > 0 && !seen[id] {
+			ids = append(ids, id)
+			seen[id] = true
+		}
+	}
+	rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
+	r := Result{Status: "unavailable", Attempts: []Attempt{}}
+	if len(ids) == 0 {
+		return r
+	}
+	skipped := false
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			r.Status = "incomplete"
+			return r
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, AttemptTimeout)
+		start := time.Now()
+		raw, err := probe(attemptCtx, id)
+		if err == nil {
+			err = attemptCtx.Err()
+		}
+		cancel()
+		if ctx.Err() != nil {
+			r.Status = "incomplete"
+			return r
+		}
+		if errors.Is(err, ErrSkipped) {
+			skipped = true
+			continue
+		}
+		clean := ""
+		if err == nil {
+			clean, err = ValidateSVG(raw)
+		}
+		a := Attempt{AccountID: id}
+		if err != nil {
+			a.Error = "request_or_svg_failed"
+			r.Attempts = append(r.Attempts, a)
+			continue
+		}
+		r.Attempts = append(r.Attempts, a)
+		r.Status = "success"
+		r.SVG = clean
+		r.LatencyMs = int(time.Since(start).Milliseconds())
+		return r
+	}
+	r.Status = "failed"
+	if skipped {
+		r.Status = "incomplete"
+	}
+	return r
+}
+
+// ResponseText accepts only a completed assistant response, not reasoning text.
+func ResponseText(raw []byte) (string, error) {
+	var v struct {
+		Status     string          `json:"status"`
+		Error      json.RawMessage `json:"error"`
+		OutputText string          `json:"output_text"`
+		Output     []struct {
+			Type    string `json:"type"`
+			Role    string `json:"role"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return "", err
+	}
+	if v.Status != "" && v.Status != "completed" || len(v.Error) > 0 && string(v.Error) != "null" {
+		return "", errors.New("response incomplete")
+	}
+	if v.OutputText != "" {
+		return v.OutputText, nil
+	}
+	var out strings.Builder
+	for _, item := range v.Output {
+		if item.Type == "message" && item.Role == "assistant" {
+			for _, part := range item.Content {
+				if part.Type == "output_text" {
+					out.WriteString(part.Text)
+				}
+			}
+		}
+	}
+	if out.Len() == 0 {
+		return "", errors.New("empty artwork")
+	}
+	return out.String(), nil
+}
+
+var tags = strings.Fields("svg g path rect circle ellipse line polyline polygon text tspan defs linearGradient radialGradient stop clipPath mask pattern use title desc animate animateTransform animateMotion mpath")
+var attributes = strings.Fields("id x y x1 x2 y1 y2 cx cy r rx ry d points width height viewBox preserveAspectRatio fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset stroke-miterlimit opacity transform font-size font-family font-weight text-anchor dominant-baseline letter-spacing offset stop-color stop-opacity gradientUnits gradientTransform spreadMethod clip-path clip-rule mask maskUnits maskContentUnits patternUnits patternContentUnits patternTransform href attributeName attributeType type from to by values keyTimes keySplines keyPoints calcMode dur begin end repeatCount repeatDur additive accumulate restart rotate path xmlns")
+
+func contains(list []string, value string) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateSVG rebuilds a small allowlisted document. No scripts, CSS, foreign
+// content, network references, event handlers, entities or SVG link navigation.
+// Artwork is later displayed as an image, never injected into the application DOM.
+func ValidateSVG(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "```") {
+		p := strings.IndexByte(raw, '\n')
+		if p >= 0 && strings.HasSuffix(raw, "```") {
+			raw = strings.TrimSpace(raw[p+1 : len(raw)-3])
+		}
+	}
+	if len(raw) == 0 || len(raw) > MaxSVGBytes {
+		return "", errors.New("SVG size invalid")
+	}
+	d := xml.NewDecoder(strings.NewReader(raw))
+	var out strings.Builder
+	e := xml.NewEncoder(&out)
+	depth, nodes, shapes := 0, 0, 0
+	rootSeen := false
+	for {
+		t, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		switch v := t.(type) {
+		case xml.StartElement:
+			nodes++
+			depth++
+			if nodes > 3000 || depth > 40 || !contains(tags, v.Name.Local) {
+				return "", errors.New("unsupported SVG element")
+			}
+			if v.Name.Space != "" && v.Name.Space != "http://www.w3.org/2000/svg" {
+				return "", errors.New("foreign SVG namespace")
+			}
+			if depth == 1 {
+				if rootSeen || v.Name.Local != "svg" {
+					return "", errors.New("expected single SVG root")
+				}
+				rootSeen = true
+			}
+			if contains(strings.Fields("path rect circle ellipse line polyline polygon text use"), v.Name.Local) {
+				shapes++
+			}
+			clean := xml.StartElement{Name: xml.Name{Local: v.Name.Local}}
+			if depth == 1 {
+				clean.Attr = append(clean.Attr, xml.Attr{Name: xml.Name{Local: "xmlns"}, Value: "http://www.w3.org/2000/svg"})
+			}
+			for _, a := range v.Attr {
+				if a.Name.Local == "xmlns" || a.Name.Space == "xmlns" {
+					continue
+				}
+				if a.Name.Space != "" && !(a.Name.Space == "http://www.w3.org/1999/xlink" && a.Name.Local == "href") {
+					return "", errors.New("foreign SVG attribute")
+				}
+				if !contains(attributes, a.Name.Local) {
+					return "", fmt.Errorf("unsupported SVG attribute %s", a.Name.Local)
+				}
+				value := strings.TrimSpace(a.Value)
+				lower := strings.ToLower(value)
+				if strings.ContainsAny(value, "\\\x00") || strings.Contains(lower, "javascript:") || strings.Contains(lower, "data:") || strings.Contains(lower, "http:") || strings.Contains(lower, "https:") {
+					return "", errors.New("external SVG reference")
+				}
+				if a.Name.Local == "href" && (!strings.HasPrefix(value, "#") || len(value) < 2) {
+					return "", errors.New("external SVG href")
+				}
+				if strings.Contains(lower, "url") && !(strings.HasPrefix(lower, "url(#") && strings.HasSuffix(lower, ")") && strings.Count(lower, "url") == 1) {
+					return "", errors.New("external SVG paint")
+				}
+				if a.Name.Local == "attributeName" && (!contains(attributes, value) || contains(strings.Fields("href id attributeName begin end"), value)) {
+					return "", errors.New("unsafe SVG animation")
+				}
+				if a.Name.Local == "begin" || a.Name.Local == "end" {
+					if value != "indefinite" {
+						if _, err := time.ParseDuration(value); err != nil && value != "0" {
+							return "", errors.New("event-based animation disallowed")
+						}
+					}
+				}
+				if a.Name.Local == "viewBox" {
+					parts := strings.Fields(strings.ReplaceAll(value, ",", " "))
+					if len(parts) != 4 {
+						return "", errors.New("invalid viewBox")
+					}
+					for i, p := range parts {
+						n, err := strconv.ParseFloat(p, 64)
+						if err != nil || math.IsInf(n, 0) || math.IsNaN(n) || math.Abs(n) > 100000 || (i >= 2 && n <= 0) {
+							return "", errors.New("invalid viewBox")
+						}
+					}
+				}
+				clean.Attr = append(clean.Attr, xml.Attr{Name: xml.Name{Local: a.Name.Local}, Value: value})
+			}
+			if err := e.EncodeToken(clean); err != nil {
+				return "", err
+			}
+		case xml.EndElement:
+			depth--
+			if err := e.EncodeToken(xml.EndElement{Name: xml.Name{Local: v.Name.Local}}); err != nil {
+				return "", err
+			}
+		case xml.CharData:
+			if depth == 0 && strings.TrimSpace(string(v)) != "" {
+				return "", errors.New("text outside SVG")
+			}
+			if depth > 0 {
+				if err := e.EncodeToken(v); err != nil {
+					return "", err
+				}
+			}
+		case xml.Comment:
+		default:
+			return "", errors.New("XML directives disallowed")
+		}
+	}
+	if !rootSeen || depth != 0 || shapes == 0 {
+		return "", errors.New("empty SVG")
+	}
+	if err := e.Flush(); err != nil {
+		return "", err
+	}
+	if out.Len() > MaxSVGBytes {
+		return "", errors.New("SVG too large")
+	}
+	return out.String(), nil
+}

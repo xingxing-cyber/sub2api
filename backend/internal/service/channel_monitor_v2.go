@@ -107,6 +107,7 @@ type ChannelMonitorV2Metric struct {
 	CacheRateDenominator     int64                   `json:"cache_rate_denominator"`
 	TTFT                     ChannelMonitorV2Latency `json:"ttft"`
 	Duration                 ChannelMonitorV2Latency `json:"duration"`
+	OutputTPS                *float64                `json:"output_tps,omitempty"`
 	UpstreamAffectedRequests *int64                  `json:"upstream_affected_requests,omitempty"`
 	UpstreamAttemptCount     *int64                  `json:"upstream_attempt_count,omitempty"`
 }
@@ -253,6 +254,7 @@ type ChannelMonitorV2MatrixRow struct {
 	Health       ChannelMonitorV2Health       `json:"health"`
 	Buckets      []ChannelMonitorV2TrendPoint `json:"buckets"`
 	Intelligence *IntelligenceUptime          `json:"intelligence,omitempty"`
+	Pelican      *PelicanSummary              `json:"pelican,omitempty"`
 }
 
 type ChannelMonitorV2Matrix struct {
@@ -533,7 +535,7 @@ func (s *ChannelMonitorV2Service) Matrix(ctx context.Context, filter ChannelMoni
 		return nil, err
 	}
 	if s.intelligence != nil {
-		if err := s.intelligence.Attach(ctx, matrix, filter); err != nil {
+		if err := s.intelligence.attachPelican(ctx, matrix); err != nil {
 			return nil, err
 		}
 	}

@@ -1,0 +1,94 @@
+<template>
+  <section class="mt-4 border-t border-gray-200/70 pt-3 dark:border-dark-700/60" :aria-label="t('channelMonitorV3.pelican.title')">
+    <div class="flex gap-3">
+      <button v-if="artwork?.svg" type="button" class="w-20 shrink-0 self-start overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700" :aria-label="t('channelMonitorV3.pelican.view')" @click="openHistory">
+        <img :src="svgImage(artwork.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-16 w-full object-contain" />
+      </button>
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-gray-800 dark:text-gray-100">
+          {{ t('channelMonitorV3.pelican.title') }}
+          <span class="rounded px-1.5 py-0.5 text-[10px]" :class="statusClass">{{ statusLabel }}</span>
+        </div>
+        <p class="mt-1 text-[10px] text-gray-500 dark:text-gray-400">{{ summary?.model || 'gpt-6.2-sol' }} · {{ t('channelMonitorV3.pelican.hourly') }}</p>
+        <p v-if="artwork" class="mt-1 text-[10px] tabular-nums text-gray-500 dark:text-gray-400">{{ time(artwork.checked_at) }} · {{ (artwork.latency_ms / 1000).toFixed(1) }}s</p>
+        <p v-if="isPrevious" class="mt-1 text-[10px] text-amber-700 dark:text-amber-400">{{ t('channelMonitorV3.pelican.previous') }}</p>
+        <button type="button" class="mt-1 text-[11px] text-primary-600 hover:underline dark:text-primary-400" @click="openHistory">{{ t('channelMonitorV3.pelican.view') }} ↗</button>
+      </div>
+    </div>
+    <BaseDialog :show="opened" :title="`${groupName} · ${t('channelMonitorV3.pelican.title')}`" width="normal" :close-on-click-outside="true" @close="closeHistory">
+      <div class="space-y-4">
+        <div class="text-xs text-gray-500 dark:text-gray-400">{{ summary?.model || 'gpt-6.2-sol' }} · {{ selected ? time(selected.checked_at) : '—' }} · {{ t('channelMonitorV3.pelican.hourly') }}</div>
+        <div v-if="selected?.svg" class="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700">
+          <img :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-72 w-full object-contain sm:h-80" />
+        </div>
+        <div v-else class="rounded-xl bg-gray-50 p-10 text-center text-sm text-gray-500 dark:bg-dark-800">{{ selected ? recordLabel(selected) : t('channelMonitorV3.pelican.empty') }}</div>
+        <p v-if="loading" role="status" class="text-xs text-gray-500">{{ t('common.loading') }}</p>
+        <p v-if="error" role="alert" class="text-xs text-red-600">{{ t('channelMonitorV3.pelican.loadFailed') }}</p>
+        <div class="flex flex-wrap gap-2" :aria-label="t('channelMonitorV3.pelican.history')">
+          <button v-for="item in records" :key="item.id" type="button" class="rounded-lg border px-3 py-2 text-xs" :class="item.id === selected?.id ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20' : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-gray-300'" :aria-pressed="item.id === selected?.id" @click="selected = item">{{ time(item.checked_at) }} · {{ recordLabel(item) }}</button>
+        </div>
+        <p class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{{ t('channelMonitorV3.pelican.notice') }}</p>
+      </div>
+    </BaseDialog>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import DOMPurify from 'dompurify'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import { getPelicanHistory, type PelicanRecord, type PelicanSummary } from '@/api/channelMonitorV2'
+
+const props = defineProps<{ summary?: PelicanSummary; groupId?: number; groupName: string; historyLoader?: (id: number, signal?: AbortSignal) => Promise<PelicanRecord[]> }>()
+const { t } = useI18n()
+const opened = ref(false)
+const loading = ref(false)
+const error = ref(false)
+const records = ref<PelicanRecord[]>([])
+const selected = ref<PelicanRecord | null>(null)
+let controller: AbortController | null = null
+const artwork = computed(() => props.summary?.artwork)
+const status = computed(() => {
+  const latest = props.summary?.latest
+  if (latest && Date.now() - Date.parse(latest.checked_at) > 2 * 3600_000) return 'stale'
+  return latest?.status || 'pending'
+})
+const statusLabel = computed(() => t(`channelMonitorV3.pelican.states.${status.value}`))
+const statusClass = computed(() => status.value === 'success' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300')
+const isPrevious = computed(() => artwork.value && props.summary?.latest?.id !== artwork.value.id)
+function time(value: string) { return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value)) }
+function recordLabel(item: PelicanRecord) { return t(`channelMonitorV3.pelican.states.${item.status}`) }
+const imageCache = new Map<string, string>()
+function svgImage(svg: string) {
+  const cached = imageCache.get(svg)
+  if (cached) return cached
+  const clean = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: false }, ADD_TAGS: ['animate', 'animateTransform', 'animateMotion', 'mpath'], ADD_ATTR: ['attributeName', 'attributeType', 'from', 'to', 'by', 'values', 'keyTimes', 'keySplines', 'keyPoints', 'calcMode', 'dur', 'begin', 'end', 'repeatCount', 'repeatDur', 'additive', 'accumulate', 'restart'], FORBID_TAGS: ['style', 'a', 'foreignObject', 'image', 'script'], FORBID_ATTR: ['style'] })
+  // An image document is isolated from the app; never v-html model output.
+  const result = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(clean)}`
+  if (imageCache.size >= 25) imageCache.clear()
+  imageCache.set(svg, result)
+  return result
+}
+async function openHistory() {
+  if (opened.value) return
+  opened.value = true
+  selected.value = artwork.value || props.summary?.latest || null
+  records.value = selected.value ? [selected.value] : []
+  error.value = false
+  if (!props.groupId) return
+  const request = new AbortController()
+  controller = request
+  loading.value = true
+  try {
+    const result = await (props.historyLoader || getPelicanHistory)(props.groupId, request.signal)
+    if (request.signal.aborted) return
+    records.value = result
+    selected.value = result.find(item => item.id === selected.value?.id) || result.find(item => item.status === 'success') || result[0] || null
+  } catch {
+    if (!request.signal.aborted) error.value = true
+  } finally { if (controller === request) loading.value = false }
+}
+function closeHistory() { controller?.abort(); opened.value = false; loading.value = false }
+onBeforeUnmount(() => { controller?.abort(); imageCache.clear() })
+</script>

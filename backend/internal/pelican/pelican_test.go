@@ -1,0 +1,102 @@
+package pelican
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+const validArt = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><circle cx="80" cy="180" r="40" fill="#abc"><animateTransform attributeName="transform" type="rotate" from="0 80 180" to="360 80 180" dur="2s" repeatCount="indefinite"/></circle></svg>`
+
+func TestValidateSVG(t *testing.T) {
+	for _, raw := range []string{validArt, "```svg\n" + validArt + "\n```"} {
+		out, err := ValidateSVG(raw)
+		if err != nil || !strings.Contains(out, "animateTransform") {
+			t.Fatalf("valid art rejected: %v", err)
+		}
+	}
+	bad := []string{
+		`<svg><script>alert(1)</script><circle r="2"/></svg>`,
+		`<svg onload="alert(1)"><circle r="2"/></svg>`,
+		`<svg><foreignObject><div>bad</div></foreignObject></svg>`,
+		`<svg><image href="https://example.com"/></svg>`,
+		`<svg><use href="https://example.com#x"/></svg>`,
+		`<svg><use href="#x"><animate attributeName="href" to="javascript:alert(1)"/></use></svg>`,
+		`<svg><circle fill="url(//example.com)"/></svg>`,
+		`<svg><style>circle{fill:red}</style><circle r="1"/></svg>`,
+		`<!DOCTYPE svg [<!ENTITY test SYSTEM "file:///secret">]><svg><text>&test;</text></svg>`,
+		`<svg><g/></svg>`,
+		`<svg viewBox="0 0 -10 10"><circle r="1"/></svg>`,
+		`<svg><circle><animate attributeName="r" begin="click" to="10"/></circle></svg>`,
+		validArt + validArt,
+	}
+	for _, raw := range bad {
+		if _, err := ValidateSVG(raw); err == nil {
+			t.Errorf("accepted unsafe SVG: %s", raw)
+		}
+	}
+}
+
+func TestRunStopsAtFirstRenderableArtworkWithoutJudgingQuality(t *testing.T) {
+	seen := map[int64]int{}
+	calls := 0
+	r := Run(context.Background(), []int64{1, 2, 2, 3}, func(_ context.Context, id int64) (string, error) {
+		seen[id]++
+		calls++
+		if calls == 1 {
+			return "", errors.New("upstream failed")
+		}
+		return validArt, nil
+	})
+	if r.Status != "success" || calls != 2 || len(r.Attempts) != 2 {
+		t.Fatalf("unexpected round %+v", r)
+	}
+	for _, n := range seen {
+		if n != 1 {
+			t.Fatal("account repeated")
+		}
+	}
+}
+
+func TestRunAllFailedAndIncomplete(t *testing.T) {
+	r := Run(context.Background(), []int64{1, 2}, func(context.Context, int64) (string, error) { return "broken", nil })
+	if r.Status != "failed" || len(r.Attempts) != 2 {
+		t.Fatalf("unexpected result %+v", r)
+	}
+	r = Run(context.Background(), []int64{1}, func(context.Context, int64) (string, error) { return "", ErrSkipped })
+	if r.Status != "incomplete" {
+		t.Fatalf("skipped != failed: %+v", r)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r = Run(ctx, []int64{1}, func(context.Context, int64) (string, error) { t.Fatal("canceled round probed"); return "", nil })
+	if r.Status != "incomplete" {
+		t.Fatal(r.Status)
+	}
+	r = Run(context.Background(), nil, nil)
+	if r.Status != "unavailable" {
+		t.Fatal(r.Status)
+	}
+}
+
+func TestRunPassesBoundedContext(t *testing.T) {
+	Run(context.Background(), []int64{1}, func(ctx context.Context, _ int64) (string, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > AttemptTimeout {
+			t.Fatal("unbounded probe")
+		}
+		return validArt, nil
+	})
+}
+
+func TestResponseTextRejectsErrorsAndUsesAssistantOnly(t *testing.T) {
+	text, err := ResponseText([]byte(`{"status":"completed","output":[{"type":"reasoning","content":[{"type":"output_text","text":"secret"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"svg"}]}]}`))
+	if err != nil || text != "svg" {
+		t.Fatal(text, err)
+	}
+	if _, err := ResponseText([]byte(`{"status":"incomplete","output_text":"svg"}`)); err == nil {
+		t.Fatal("accepted truncated response")
+	}
+}

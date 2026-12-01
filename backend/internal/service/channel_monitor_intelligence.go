@@ -130,10 +130,11 @@ func (s *ChannelMonitorIntelligence) Start() {
 				case <-s.ctx.Done():
 					return
 				case <-timer.C:
-					s.tick()
-					// Schedule on ten-minute boundaries, independent of request duration.
+					s.tickPelican()
+					// Group artwork probes use hourly boundaries. Admin per-account
+					// diagnostics below retain their separate interval.
 					now := time.Now()
-					timer.Reset(time.Until(now.Truncate(IntelligenceInterval).Add(IntelligenceInterval)))
+					timer.Reset(time.Until(now.Truncate(time.Hour).Add(time.Hour)))
 				}
 			}
 		}()

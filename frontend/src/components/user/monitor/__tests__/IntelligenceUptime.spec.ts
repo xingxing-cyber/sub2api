@@ -1,6 +1,8 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import IntelligenceUptime from '../IntelligenceUptime.vue'
+import PelicanTest from '../PelicanTest.vue'
+import ChannelMonitorV3Timeline from '../ChannelMonitorV3Timeline.vue'
 import ChannelMonitorV3Card from '../ChannelMonitorV3Card.vue'
 import type { IntelligenceStatus, IntelligenceUptime as Uptime, MonitorMatrixRow } from '@/api/channelMonitorV2'
 
@@ -43,11 +45,13 @@ describe('Intelligence uptime', () => {
     expect(wrapper.text()).toContain('channelMonitorV3.intelligence.window {"count":60}')
   })
 
-  it('keeps intelligence length separate from the passive 18-slot card', () => {
+  it('replaces the group probe without changing the passive 18-slot timeline', () => {
     const row = { platform: 'openai', group_id: 7, group_name: 'Example', metrics: { cache_rate: 0, error_rate: 0, ttft: { p50_ms: null } }, health: { overall: 'unknown' }, buckets: [] } as unknown as MonitorMatrixRow
     const wrapper = mount(ChannelMonitorV3Card, { props: { row, countdownSeconds: 60, timelineLength: 18 },
-      global: { stubs: { ProviderIcon: true, ChannelMonitorV3Timeline: true } } })
-    expect(wrapper.getComponent(IntelligenceUptime).props('length')).toBe(6)
+      global: { stubs: { ProviderIcon: true, ChannelMonitorV3Timeline: true, PelicanTest: true } } })
+    expect(wrapper.findComponent(IntelligenceUptime).exists()).toBe(false)
+    expect(wrapper.getComponent(PelicanTest).props('groupId')).toBe(7)
+    expect(wrapper.getComponent(ChannelMonitorV3Timeline).props('length')).toBe(18)
   })
   it.each(['green', 'yellow', 'red', 'stale'] as IntelligenceStatus[])('renders %s with no fabricated history', (status) => {
     const wrapper = mount(IntelligenceUptime, { props: {
@@ -75,8 +79,8 @@ describe('Intelligence uptime', () => {
   it.each(['openai', 'anthropic', 'grok', 'gemini'])('only adds the row to OpenAI cards (%s)', platform => {
     const row = { platform, group_id: 7, group_name: 'Example', metrics: { cache_rate: 0, error_rate: 0, ttft: { p50_ms: null } }, health: { overall: 'unknown' }, buckets: [] } as unknown as MonitorMatrixRow
     const wrapper = mount(ChannelMonitorV3Card, { props: { row, countdownSeconds: 60, timelineLength: 18 },
-      global: { stubs: { ProviderIcon: true, ChannelMonitorV3Timeline: true, IntelligenceUptime: true } } })
-    expect(wrapper.findComponent(IntelligenceUptime).exists()).toBe(platform === 'openai')
+      global: { stubs: { ProviderIcon: true, ChannelMonitorV3Timeline: true, PelicanTest: true } } })
+    expect(wrapper.findComponent(PelicanTest).exists()).toBe(platform === 'openai')
   })
   it('uses independent one-minute bars instead of passive monitor buckets', () => {
     const wrapper = mount(IntelligenceUptime, { props: {
