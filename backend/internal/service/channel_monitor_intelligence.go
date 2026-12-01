@@ -85,21 +85,25 @@ type IntelligenceRepository interface {
 // This worker is separate from the retired V1 probes and passive V2 scorer.
 // Reads never trigger paid requests, and only configured OpenAI groups run.
 type ChannelMonitorIntelligence struct {
-	repo        IntelligenceRepository
-	v2          ChannelMonitorV2Repository
-	keys        *APIKeyService
-	settings    channelMonitorRuntimeReader
-	db          *sql.DB
-	endpoint    string
-	client      *http.Client
-	owner       string
-	ctx         context.Context
-	cancel      context.CancelFunc
-	wg          sync.WaitGroup
-	startOnce   sync.Once
-	stopOnce    sync.Once
-	accountTest *AccountTestService
-	groupSweeps sync.Map // group ID -> *intelligenceGroupSweep; tick never overlaps
+	repo             IntelligenceRepository
+	v2               ChannelMonitorV2Repository
+	keys             *APIKeyService
+	settings         channelMonitorRuntimeReader
+	db               *sql.DB
+	endpoint         string
+	client           *http.Client
+	owner            string
+	ctx              context.Context
+	cancel           context.CancelFunc
+	wg               sync.WaitGroup
+	startOnce        sync.Once
+	stopOnce         sync.Once
+	accountTest      *AccountTestService
+	groupSweeps      sync.Map // group ID -> *intelligenceGroupSweep; tick never overlaps
+	pelicanSlotsOnce sync.Once
+	pelicanSlots     chan struct{}
+	pelicanRunMu     sync.Mutex
+	pelicanStopping  bool
 }
 
 func NewChannelMonitorIntelligence(repo IntelligenceRepository, v2 ChannelMonitorV2Repository, keys *APIKeyService, settings channelMonitorRuntimeReader, db *sql.DB, endpoint string) *ChannelMonitorIntelligence {
@@ -155,7 +159,14 @@ func (s *ChannelMonitorIntelligence) Start() {
 }
 
 func (s *ChannelMonitorIntelligence) Stop() {
-	s.stopOnce.Do(func() { s.cancel(); s.wg.Wait(); s.client.CloseIdleConnections() })
+	s.stopOnce.Do(func() {
+		s.pelicanRunMu.Lock()
+		s.pelicanStopping = true
+		s.cancel()
+		s.pelicanRunMu.Unlock()
+		s.wg.Wait()
+		s.client.CloseIdleConnections()
+	})
 }
 
 func (s *ChannelMonitorIntelligence) tick() {

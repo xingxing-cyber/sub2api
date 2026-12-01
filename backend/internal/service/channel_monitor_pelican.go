@@ -68,7 +68,7 @@ func (s *ChannelMonitorIntelligence) tickPelican() {
 	}
 	// Interrupted processes do not leave permanently running records.
 	_, _ = s.db.ExecContext(ctx, `UPDATE xingxing_pelican_rounds SET status='incomplete' WHERE status='running' AND checked_at<NOW()-INTERVAL '25 minutes'`)
-	sem := make(chan struct{}, 4)
+	sem := s.pelicanSemaphore()
 	var wg sync.WaitGroup
 	for _, group := range groups {
 		for _, model := range pelican.Models() {
@@ -96,9 +96,7 @@ func (s *ChannelMonitorIntelligence) tickPelican() {
 }
 
 func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, group IntelligenceGroup, model string) {
-	ctx, cancel := context.WithTimeout(parent, pelican.RoundTimeout)
-	defer cancel()
-	roundID, err := s.claimPelicanRound(ctx, group.ID, model, time.Now().UTC())
+	roundID, err := s.claimPelicanRound(parent, group.ID, model, time.Now().UTC())
 	if err != nil {
 		slog.Warn("pelican: claim failed", "group_id", group.ID, "error", err)
 		return
@@ -106,6 +104,12 @@ func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, gro
 	if roundID == 0 {
 		return
 	}
+	s.runPelicanClaimed(parent, group, model, roundID)
+}
+
+func (s *ChannelMonitorIntelligence) runPelicanClaimed(parent context.Context, group IntelligenceGroup, model string, roundID int64) {
+	ctx, cancel := context.WithTimeout(parent, pelican.RoundTimeout)
+	defer cancel()
 	result := pelican.Result{Status: "incomplete", Attempts: []pelican.Attempt{}}
 	defer func() {
 		for _, attempt := range result.Attempts {
@@ -171,31 +175,58 @@ func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, gro
 // slot stores the actual start time, not a wall-clock hour boundary. The
 // transaction-scoped lock also protects concurrent claims and process restarts.
 func (s *ChannelMonitorIntelligence) claimPelicanRound(ctx context.Context, groupID int64, model string, now time.Time) (int64, error) {
+	id, _, err := s.claimPelicanRoundMode(ctx, groupID, model, now, false)
+	return id, err
+}
+
+func (s *ChannelMonitorIntelligence) claimPelicanRoundMode(ctx context.Context, groupID int64, model string, now time.Time, manual bool) (int64, bool, error) {
 	if !pelican.SupportsModel(model) {
-		return 0, errors.New("unsupported pelican model")
+		return 0, false, errors.New("unsupported pelican model")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer tx.Rollback()
 	var locked bool
 	err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock($1)`, hashAdvisoryLockID(fmt.Sprintf("pelican-group-%d-%s", groupID, model))).Scan(&locked)
 	if err != nil || !locked {
-		return 0, err
+		if manual && err == nil {
+			err = ErrPelicanBusy
+		}
+		return 0, false, err
 	}
 	var id int64
+	if manual {
+		err = tx.QueryRowContext(ctx, `SELECT id FROM xingxing_pelican_rounds WHERE group_id=$1 AND model=$2 AND status='running' AND checked_at>$3::timestamptz-INTERVAL '25 minutes' ORDER BY slot DESC LIMIT 1`, groupID, model, now).Scan(&id)
+		if err == nil {
+			return id, false, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, false, err
+		}
+		var recent bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM xingxing_pelican_rounds WHERE group_id=$1 AND model=$2 AND slot>$3::timestamptz-INTERVAL '10 seconds')`, groupID, model, now).Scan(&recent)
+		if err != nil {
+			return 0, false, err
+		}
+		if recent {
+			return 0, false, ErrPelicanCooldown
+		}
+	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO xingxing_pelican_rounds(group_id,slot,checked_at,status,model,prompt_version)
 	 SELECT $1,$2,$2,'running',$3,$4 WHERE NOT EXISTS (
-	 SELECT 1 FROM xingxing_pelican_rounds WHERE group_id=$1 AND model=$3 AND prompt_version=$4 AND slot>$2::timestamptz-INTERVAL '1 hour'
-	 ) ON CONFLICT(group_id,model,slot) DO NOTHING RETURNING id`, groupID, now, model, pelican.PromptVersion).Scan(&id)
+	 SELECT 1 FROM xingxing_pelican_rounds WHERE group_id=$1 AND model=$3 AND (
+	 (status='running' AND checked_at>$2::timestamptz-INTERVAL '25 minutes') OR
+	 (NOT $5 AND prompt_version=$4 AND slot>$2::timestamptz-INTERVAL '1 hour'))
+	 ) ON CONFLICT(group_id,model,slot) DO NOTHING RETURNING id`, groupID, now, model, pelican.PromptVersion, manual).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return id, tx.Commit()
+	return id, true, tx.Commit()
 }
 
 func pelicanAccountInGroup(a *Account, groupID int64, model string) bool {

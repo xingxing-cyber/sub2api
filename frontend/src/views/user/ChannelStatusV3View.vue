@@ -54,6 +54,7 @@
               :countdown-seconds="countdownSeconds"
               :timeline-length="timelineLength"
               :coverage="matrix?.coverage"
+              :can-run-pelican="authStore.isAdmin"
             />
           </div>
         </section>
@@ -69,6 +70,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import * as api from '@/api/channelMonitorV2'
 import userGroupsAPI from '@/api/groups'
@@ -82,6 +84,7 @@ import { formatMonitorPercent } from '@/features/channel-monitor-v2/monitorForma
 const { t, locale } = useI18n()
 const { providerLabel } = useChannelMonitorFormat()
 const appStore = useAppStore()
+const authStore = useAuthStore()
 const ranges = computed(() => [
   { value: '90m' as MonitorRange, label: t('channelMonitorV3.ranges.90m') },
   { value: '24h' as MonitorRange, label: t('channelMonitorV3.ranges.24h') },

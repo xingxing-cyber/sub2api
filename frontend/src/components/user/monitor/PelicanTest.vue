@@ -19,7 +19,11 @@
         <p class="mt-1 text-[10px] text-gray-500 dark:text-gray-400">{{ selectedModel }} · {{ t('channelMonitorV3.pelican.hourly') }}</p>
         <p v-if="artwork" class="mt-1 text-[10px] tabular-nums text-gray-500 dark:text-gray-400">{{ time(artwork.checked_at) }} · {{ (artwork.latency_ms / 1000).toFixed(1) }}s</p>
         <p v-if="isPrevious" class="mt-1 text-[10px] text-amber-700 dark:text-amber-400">{{ t('channelMonitorV3.pelican.previous') }}</p>
-        <button type="button" class="mt-1 text-[11px] text-primary-600 hover:underline dark:text-primary-400" @click="openHistory">{{ t('channelMonitorV3.pelican.view') }} ↗</button>
+        <div class="mt-2 flex flex-wrap items-center gap-3">
+          <button type="button" class="text-[11px] text-primary-600 hover:underline dark:text-primary-400" @click="openHistory">{{ t('channelMonitorV3.pelican.view') }} ↗</button>
+          <button v-if="canRun && groupId" type="button" class="rounded-lg border border-primary-200 px-2.5 py-1 text-[11px] font-medium text-primary-700 disabled:cursor-wait disabled:opacity-50 dark:border-primary-800 dark:text-primary-300" :disabled="runDisabled" @click="testNow">{{ runLabel }}</button>
+        </div>
+        <p v-if="runError" role="alert" class="mt-1 text-xs text-red-600">{{ runError }}</p>
       </div>
     </div>
     <BaseDialog :show="opened" :title="`${groupName} · ${t('channelMonitorV3.pelican.title')}`" width="normal" :close-on-click-outside="true" @close="closeHistory">
@@ -28,6 +32,8 @@
           <button v-for="item in models" :key="item.model" type="button" class="rounded-lg border px-3 py-2 text-xs" :class="item.model === selectedModel ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20' : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-gray-300'" :aria-pressed="item.model === selectedModel" @click="selectModel(item.model)">{{ item.model }}</button>
         </div>
         <div class="text-xs text-gray-500 dark:text-gray-400">{{ selectedModel }} · {{ selected ? time(selected.checked_at) : '—' }} · {{ t('channelMonitorV3.pelican.hourly') }}</div>
+        <button v-if="canRun && groupId" type="button" class="btn btn-secondary !px-3 !py-1.5 text-xs disabled:opacity-50" :disabled="runDisabled" @click="testNow">{{ runLabel }}</button>
+        <p v-if="runError" role="alert" class="text-xs text-red-600">{{ runError }}</p>
         <div v-if="selected?.html || selected?.svg" class="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700">
           <iframe v-if="selected.html" :key="selected.id" :srcdoc="pelicanHTMLDocument(selected.html)" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" class="h-[420px] w-full border-0" />
           <img v-else-if="selected.svg" :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-72 w-full object-contain sm:h-80" />
@@ -51,9 +57,9 @@ import { useI18n } from 'vue-i18n'
 import DOMPurify from 'dompurify'
 import { pelicanHTMLDocument } from '@/utils/pelicanArtwork'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { getPelicanHistory, type PelicanRecord, type PelicanSummary } from '@/api/channelMonitorV2'
+import { getPelicanHistory, runPelicanNow, type PelicanRecord, type PelicanSummary } from '@/api/channelMonitorV2'
 
-const props = defineProps<{ summary?: PelicanSummary; summaries?: PelicanSummary[]; groupId?: number; groupName: string; historyLoader?: (id: number, signal?: AbortSignal, model?: string) => Promise<PelicanRecord[]> }>()
+const props = defineProps<{ summary?: PelicanSummary; summaries?: PelicanSummary[]; groupId?: number; groupName: string; canRun?: boolean; historyLoader?: (id: number, signal?: AbortSignal, model?: string) => Promise<PelicanRecord[]> }>()
 const { t } = useI18n()
 const opened = ref(false)
 const loading = ref(false)
@@ -62,7 +68,19 @@ const records = ref<PelicanRecord[]>([])
 const selected = ref<PelicanRecord | null>(null)
 let controller: AbortController | null = null
 const selectedModel = ref(props.summaries?.[0]?.model || props.summary?.model || 'gpt-6.2-sol')
-const models = computed(() => props.summaries?.length ? props.summaries : props.summary ? [props.summary] : [])
+const updated = ref<Record<string, PelicanSummary>>({})
+const starting = ref(false)
+const runningModel = ref<string | null>(null)
+const runError = ref('')
+let runController: AbortController | null = null
+let runTimer: ReturnType<typeof setTimeout> | null = null
+const models = computed(() => (props.summaries?.length ? props.summaries : props.summary ? [props.summary] : []).map(item => {
+  const local = updated.value[item.model]
+  if (!local) return item
+  const localID = local.latest?.id || 0
+  const remoteID = item.latest?.id || 0
+  return localID > remoteID || (localID === remoteID && (local.latest?.status !== 'running' || item.latest?.status === 'running')) ? local : item
+}))
 const activeSummary = computed(() => models.value.find(item => item.model === selectedModel.value))
 const artwork = computed(() => activeSummary.value?.artwork)
 function statusOf(summary?: PelicanSummary) {
@@ -71,6 +89,8 @@ function statusOf(summary?: PelicanSummary) {
   return latest?.status || 'pending'
 }
 const status = computed(() => statusOf(activeSummary.value))
+const runDisabled = computed(() => starting.value || runningModel.value !== null || status.value === 'running')
+const runLabel = computed(() => starting.value ? t('channelMonitorV3.pelican.starting') : runningModel.value === selectedModel.value || status.value === 'running' ? t('channelMonitorV3.pelican.states.running') : t('channelMonitorV3.pelican.runNow'))
 const statusLabel = computed(() => t(`channelMonitorV3.pelican.states.${status.value}`))
 const statusClass = computed(() => status.value === 'success' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300')
 const isPrevious = computed(() => artwork.value && activeSummary.value?.latest?.id !== artwork.value.id)
@@ -117,5 +137,48 @@ async function loadHistory() {
   } finally { if (controller === request) loading.value = false }
 }
 function closeHistory() { controller?.abort(); opened.value = false; loading.value = false }
-onBeforeUnmount(() => { controller?.abort(); imageCache.clear() })
+async function testNow() {
+  if (!props.canRun || !props.groupId || runDisabled.value) return
+  const groupId = props.groupId
+  const model = selectedModel.value
+  controller?.abort()
+  loading.value = false
+  const request = new AbortController()
+  runController = request
+  starting.value = true
+  runError.value = ''
+  let started = false
+  try {
+    const run = await runPelicanNow(groupId, model, request.signal)
+    started = true
+    starting.value = false
+    runningModel.value = model
+    const previous = models.value.find(item => item.model === model)
+    updated.value[model] = { model, interval_seconds: 3600, latest: { id: run.round_id, model, checked_at: new Date().toISOString(), status: 'running', latency_ms: 0 }, artwork: previous?.artwork || null }
+    const deadline = Date.now() + 13 * 60_000
+    while (!request.signal.aborted && Date.now() < deadline) {
+      const history = await (props.historyLoader || getPelicanHistory)(groupId, request.signal, model)
+      if (request.signal.aborted) return
+      const current = history.find(item => item.id === run.round_id)
+      if (current) {
+        const artwork = history.find(item => item.status === 'success') || previous?.artwork || null
+        updated.value[model] = { model, interval_seconds: 3600, latest: history[0] || current, artwork }
+        if (opened.value && selectedModel.value === model) {
+          records.value = history
+          if (current.status !== 'running') selected.value = current.status === 'success' ? current : artwork || current
+        }
+        if (current.status !== 'running') return
+      }
+      await new Promise<void>(resolve => { runTimer = setTimeout(resolve, 3000) })
+    }
+    if (!request.signal.aborted) runError.value = t('channelMonitorV3.pelican.pollingFailed')
+  } catch (e: unknown) {
+    if (request.signal.aborted) return
+    const code = (e as { response?: { status?: number } }).response?.status
+    runError.value = t(`channelMonitorV3.pelican.${started ? 'pollingFailed' : code === 429 ? 'runCooldown' : code === 409 ? 'runBusy' : 'runFailed'}`)
+  } finally {
+    if (runController === request) { starting.value = false; runningModel.value = null }
+  }
+}
+onBeforeUnmount(() => { controller?.abort(); runController?.abort(); if (runTimer) clearTimeout(runTimer); imageCache.clear() })
 </script>

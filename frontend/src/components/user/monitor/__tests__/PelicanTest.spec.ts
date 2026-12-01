@@ -1,14 +1,55 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import PelicanTest from '../PelicanTest.vue'
 import zh from '@/i18n/locales/zh/channelMonitorV3'
 import type { PelicanRecord } from '@/api/channelMonitorV2'
+import * as monitorAPI from '@/api/channelMonitorV2'
+
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 const art: PelicanRecord = { id: 1, checked_at: new Date().toISOString(), status: 'success', latency_ms: 8500, svg: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>' }
 const mountTest = (props = {}) => mount(PelicanTest, { props: { groupId: 1, groupName: '测试渠道', summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: art, artwork: art }, historyLoader: vi.fn(async () => [art]), ...props }, global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh: { ...zh, common: { loading: '加载中' } } } })], stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show" role="dialog"><slot /></div>' } } } })
 
 describe('PelicanTest', () => {
+  it('does not expose paid manual tests to ordinary viewers', () => {
+    const w = mountTest()
+    expect(w.text()).not.toContain('立即测试')
+    w.unmount()
+  })
+
+  it('starts the selected model once and refreshes its artwork after completion', async () => {
+    vi.useFakeTimers()
+    const run = vi.spyOn(monitorAPI, 'runPelicanNow').mockResolvedValue({round_id: 9, model: 'gpt-6.2-sol', started: true})
+    const pending = { ...art, id: 9, status: 'running' as const, svg: undefined }
+    const result = { ...art, id: 9, svg: undefined, html: '<html><body><svg><circle r="3"/></svg></body></html>' }
+    const loader = vi.fn().mockResolvedValueOnce([pending, art]).mockResolvedValue([result, art])
+    const w = mountTest({canRun: true, historyLoader: loader})
+    const button = w.findAll('button').find(b=>b.text()==='立即测试')!
+    await button.trigger('click')
+    await button.trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(run).toHaveBeenCalledWith(1, 'gpt-6.2-sol', expect.any(AbortSignal))
+    expect(button.attributes('disabled')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
+    expect(w.find('iframe').exists()).toBe(true)
+    expect(button.attributes('disabled')).toBeUndefined()
+    expect(w.text()).toContain('生成成功')
+    w.unmount()
+  })
+
+  it('shows a cooldown error without starting result polling', async () => {
+    vi.spyOn(monitorAPI, 'runPelicanNow').mockRejectedValue({ response: {status:429} })
+    const loader=vi.fn()
+    const w=mountTest({canRun:true,historyLoader:loader})
+    await w.findAll('button').find(b=>b.text()==='立即测试')!.trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('操作太快')
+    expect(loader).not.toHaveBeenCalled()
+    w.unmount()
+  })
   it('previews complete HTML in an isolated script-enabled iframe', async () => {
     const htmlArt = { ...art, svg: undefined, html: '<html><head><style>@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><svg><circle r="2"/></svg><script>window.animation=1</script></body></html>' }
     const w = mountTest({ summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: htmlArt, artwork: htmlArt }, historyLoader: vi.fn(async () => [htmlArt]) })

@@ -18,6 +18,17 @@ type channelMonitorV2GroupAuthorizerStub struct {
 	calls  []int64
 }
 
+func TestPelicanRunRequiresAdminBeforeAccessingService(t *testing.T) {
+	for _, role := range []string{"", "user"} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/pelican/1/run", nil)
+		c.Set(string(middleware.ContextKeyUserRole), role)
+		NewChannelMonitorV2Handler(nil, nil).RunPelican(c)
+		require.Equal(t, http.StatusForbidden, recorder.Code)
+	}
+}
+
 func (s *channelMonitorV2GroupAuthorizerStub) GetAvailableGroups(_ context.Context, userID int64) ([]service.Group, error) {
 	s.calls = append(s.calls, userID)
 	return s.groups, s.err

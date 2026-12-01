@@ -15,6 +15,7 @@ vi.mock('@/api/groups', () => ({
   default: { getAvailable: vi.fn(), getUserGroupRates: vi.fn() },
 }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError: vi.fn() }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isAdmin: false }) }))
 vi.mock('vue-i18n', async importOriginal => ({
   ...await importOriginal<typeof import('vue-i18n')>(),
   useI18n: () => ({

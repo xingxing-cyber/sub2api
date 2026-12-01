@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '../client'
-import { getMatrix, getPelicanHistory, repeatedArrayParamsSerializer } from '../channelMonitorV2'
+import { getMatrix, getPelicanHistory, runPelicanNow, repeatedArrayParamsSerializer } from '../channelMonitorV2'
 
 afterEach(() => vi.restoreAllMocks())
 
 describe('channel monitor V2 query serialization', () => {
+  it('starts a test through the admin POST route with the chosen model', async () => {
+    const post=vi.spyOn(apiClient,'post').mockResolvedValue({data:{round_id:9,model:'gpt-6.2-astra',started:true}})
+    await runPelicanNow(4,'gpt-6.2-astra')
+    expect(post).toHaveBeenCalledWith('/admin/channel-monitor-v2/pelican/4/run',{model:'gpt-6.2-astra'},{signal:undefined})
+  })
   it('requests only the selected model artwork history', async () => {
     const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: [] })
     await getPelicanHistory(4, undefined, 'gpt-6.2-astra')

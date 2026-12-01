@@ -194,6 +194,12 @@ export async function getPelicanHistory(groupId: number, signal?: AbortSignal, m
   return data
 }
 
+export interface PelicanRun { round_id: number; model: string; started: boolean }
+export async function runPelicanNow(groupId: number, model: string, signal?: AbortSignal) {
+  const { data } = await apiClient.post<PelicanRun>(`/admin/channel-monitor-v2/pelican/${groupId}/run`, { model }, { signal })
+  return data
+}
+
 export type IntelligenceStatus = 'green' | 'yellow' | 'red' | 'unknown' | 'stale'
 
 export interface IntelligencePoint {
