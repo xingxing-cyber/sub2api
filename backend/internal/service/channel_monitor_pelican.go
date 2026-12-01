@@ -255,7 +255,7 @@ func (w *pelicanResponseWriter) Write(p []byte) (int, error) {
 func (w *pelicanResponseWriter) WriteString(p string) (int, error) { return w.Write([]byte(p)) }
 
 func (s *ChannelMonitorIntelligence) pelicanAccountRequest(ctx context.Context, a *Account, key *APIKey, model string) (string, error) {
-	body, _ := json.Marshal(map[string]any{"model": model, "input": pelican.Prompt, "reasoning": map[string]string{"effort": "medium"}, "max_output_tokens": 8000, "stream": false, "store": false, "tools": []any{}, "tool_choice": "none"})
+	body, _ := json.Marshal(map[string]any{"model": model, "input": pelican.Prompt, "reasoning": map[string]string{"effort": "high"}, "max_output_tokens": 8000, "stream": false, "store": false, "tools": []any{}, "tool_choice": "none"})
 	w := &pelicanResponseWriter{ResponseRecorder: httptest.NewRecorder(), limit: 512 * 1024}
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body)).WithContext(ctx)
