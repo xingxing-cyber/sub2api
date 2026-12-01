@@ -131,10 +131,9 @@ func (s *ChannelMonitorIntelligence) Start() {
 					return
 				case <-timer.C:
 					s.tickPelican()
-					// Group artwork probes use hourly boundaries. Admin per-account
-					// diagnostics below retain their separate interval.
-					now := time.Now()
-					timer.Reset(time.Until(now.Truncate(time.Hour).Add(time.Hour)))
+					// Poll configuration promptly; each group's persisted start time
+					// enforces its own rolling one-hour interval.
+					timer.Reset(15 * time.Second)
 				}
 			}
 		}()

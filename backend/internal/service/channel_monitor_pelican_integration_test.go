@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,4 +72,40 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 	history, err = v.PelicanHistory(context.Background(), 1, filter)
 	require.NoError(t, err)
 	require.Len(t, history, 24)
+
+	// A group enabled at 15:37 must not run again at the 16:00 boundary.
+	start := time.Date(2026, 12, 1, 15, 37, 0, 0, time.UTC)
+	claimed, err := s.claimPelicanRound(context.Background(), 2, start)
+	require.NoError(t, err)
+	require.NotZero(t, claimed)
+	for _, at := range []time.Time{start.Add(23 * time.Minute), start.Add(time.Hour - time.Millisecond)} {
+		again, err := s.claimPelicanRound(context.Background(), 2, at)
+		require.NoError(t, err)
+		require.Zero(t, again, "restart or clock-hour boundary must not duplicate the probe")
+	}
+	var wg sync.WaitGroup
+	claims := make(chan int64, 8)
+	claimErrors := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id, err := s.claimPelicanRound(context.Background(), 2, start.Add(time.Hour))
+			claims <- id
+			claimErrors <- err
+		}()
+	}
+	wg.Wait()
+	close(claims)
+	close(claimErrors)
+	for err := range claimErrors {
+		require.NoError(t, err)
+	}
+	winners := 0
+	for id := range claims {
+		if id != 0 {
+			winners++
+		}
+	}
+	require.Equal(t, 1, winners, "only one concurrent worker may claim the next rolling hour")
 }

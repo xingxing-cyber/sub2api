@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -88,13 +89,12 @@ func (s *ChannelMonitorIntelligence) tickPelican() {
 func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, group IntelligenceGroup) {
 	ctx, cancel := context.WithTimeout(parent, pelican.RoundTimeout)
 	defer cancel()
-	var roundID int64
-	err := s.db.QueryRowContext(ctx, `INSERT INTO xingxing_pelican_rounds(group_id,slot,status) VALUES($1,$2,'running') ON CONFLICT(group_id,slot) DO NOTHING RETURNING id`, group.ID, time.Now().UTC().Truncate(pelican.Interval)).Scan(&roundID)
-	if err == sql.ErrNoRows {
-		return
-	}
+	roundID, err := s.claimPelicanRound(ctx, group.ID, time.Now().UTC())
 	if err != nil {
 		slog.Warn("pelican: claim failed", "group_id", group.ID, "error", err)
+		return
+	}
+	if roundID == 0 {
 		return
 	}
 	result := pelican.Result{Status: "incomplete", Attempts: []pelican.Attempt{}}
@@ -151,6 +151,33 @@ func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, gro
 		}
 		return s.pelicanAccountRequest(attempt, account, key)
 	})
+}
+
+// slot stores the actual start time, not a wall-clock hour boundary. The
+// transaction-scoped lock also protects concurrent claims and process restarts.
+func (s *ChannelMonitorIntelligence) claimPelicanRound(ctx context.Context, groupID int64, now time.Time) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var locked bool
+	err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock($1)`, hashAdvisoryLockID(fmt.Sprintf("pelican-group-%d", groupID))).Scan(&locked)
+	if err != nil || !locked {
+		return 0, err
+	}
+	var id int64
+	err = tx.QueryRowContext(ctx, `INSERT INTO xingxing_pelican_rounds(group_id,slot,checked_at,status)
+	 SELECT $1,$2,$2,'running' WHERE NOT EXISTS (
+	 SELECT 1 FROM xingxing_pelican_rounds WHERE group_id=$1 AND slot>$2::timestamptz-INTERVAL '1 hour'
+	 ) ON CONFLICT(group_id,slot) DO NOTHING RETURNING id`, groupID, now).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
 }
 
 func pelicanAccountInGroup(a *Account, groupID int64) bool {
