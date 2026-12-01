@@ -22,7 +22,8 @@ const (
 	AttemptTimeout = 90 * time.Second
 	RoundTimeout   = 12 * time.Minute
 	MaxSVGBytes    = 64 * 1024
-	Prompt         = `用 SVG 绘制一只鹈鹕骑自行车的 2D 动画。鹈鹕必须有可辨认的长喙和喉囊；自行车有两个车轮、车架、车把、车座和脚踏。画出合理的骑乘姿势，双脚交替踩踏，车轮旋转。仅输出一个完整 SVG，设置 viewBox；使用 SVG animate/animateTransform 实现动画。不要输出 HTML、Markdown、JavaScript、style 标签、外部图片、字体或链接。所有样式使用 SVG 属性，不使用事件处理器。`
+	PromptVersion  = 2
+	Prompt         = `直接开始创建一个名字叫super-002-6.2-astra-鹈鹕的HTML，内容是SVG绘制一个鹈鹕骑自行车的2D动画，你不需要任何测试，不要读取当前目录下任何文件，思考久一点`
 )
 
 func Models() []string { return []string{Model, AstraModel} }
@@ -56,6 +57,7 @@ type Attempt struct {
 type Result struct {
 	Status    string
 	SVG       string
+	HTML      string
 	LatencyMs int
 	Attempts  []Attempt
 }
@@ -99,10 +101,7 @@ func Run(ctx context.Context, candidates []int64, probe func(context.Context, in
 		}
 		clean := ""
 		if err == nil {
-			clean, err = ValidateSVG(raw)
-			if err != nil {
-				err = Failure(svgFailureCode(err))
-			}
+			clean, err = ParseHTML(raw)
 		}
 		a := Attempt{AccountID: id}
 		if err != nil {
@@ -112,7 +111,7 @@ func Run(ctx context.Context, candidates []int64, probe func(context.Context, in
 		}
 		r.Attempts = append(r.Attempts, a)
 		r.Status = "success"
-		r.SVG = clean
+		r.HTML = clean
 		r.LatencyMs = int(time.Since(start).Milliseconds())
 		return r
 	}

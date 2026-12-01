@@ -9,6 +9,21 @@ const art: PelicanRecord = { id: 1, checked_at: new Date().toISOString(), status
 const mountTest = (props = {}) => mount(PelicanTest, { props: { groupId: 1, groupName: '测试渠道', summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: art, artwork: art }, historyLoader: vi.fn(async () => [art]), ...props }, global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh: { ...zh, common: { loading: '加载中' } } } })], stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show" role="dialog"><slot /></div>' } } } })
 
 describe('PelicanTest', () => {
+  it('previews complete HTML in an isolated script-enabled iframe', async () => {
+    const htmlArt = { ...art, svg: undefined, html: '<html><head><style>@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><svg><circle r="2"/></svg><script>window.animation=1</script></body></html>' }
+    const w = mountTest({ summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: htmlArt, artwork: htmlArt }, historyLoader: vi.fn(async () => [htmlArt]) })
+    await w.find('button').trigger('click')
+    await flushPromises()
+    const frame = w.find('[role="dialog"] iframe')
+    expect(frame.attributes('sandbox')).toBe('allow-scripts')
+    expect(frame.attributes('referrerpolicy')).toBe('no-referrer')
+    expect(frame.attributes('srcdoc')).toContain('Content-Security-Policy')
+    expect(frame.attributes('srcdoc')).toContain('@keyframes')
+    expect(frame.attributes('srcdoc')).toContain('<script>window.animation=1</script>')
+    expect(w.find('script').exists()).toBe(false)
+    expect(w.find('svg').exists()).toBe(false)
+    w.unmount()
+  })
   it('keeps model status and history separate when switching an open dialog', async () => {
     const astraArt = { ...art, id: 3, model: 'gpt-6.2-astra', svg: '<svg><circle r="20"/></svg>' }
     const loader = vi.fn(async (_id: number, _signal?: AbortSignal, model?: string) => model === 'gpt-6.2-astra' ? [astraArt] : [art])

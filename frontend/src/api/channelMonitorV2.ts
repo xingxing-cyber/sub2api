@@ -181,6 +181,7 @@ export interface PelicanRecord {
   status: 'running' | 'success' | 'failed' | 'incomplete' | 'unavailable'
   latency_ms: number
   svg?: string
+  html?: string
 }
 export interface PelicanSummary {
   model: string

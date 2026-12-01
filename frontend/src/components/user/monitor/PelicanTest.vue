@@ -7,8 +7,9 @@
       </button>
     </div>
     <div class="flex gap-3">
-      <button v-if="artwork?.svg" type="button" class="w-20 shrink-0 self-start overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700" :aria-label="t('channelMonitorV3.pelican.view')" @click="openHistory">
-        <img :src="svgImage(artwork.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-16 w-full object-contain" />
+      <button v-if="artwork?.html || artwork?.svg" type="button" class="relative h-16 w-20 shrink-0 self-start overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700" :aria-label="t('channelMonitorV3.pelican.view')" @click="openHistory">
+        <iframe v-if="artwork.html" :key="artwork.id" :srcdoc="pelicanHTMLDocument(artwork.html)" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" tabindex="-1" aria-hidden="true" loading="lazy" class="pointer-events-none absolute left-0 top-0 h-[640px] w-[800px] origin-top-left scale-[0.1] border-0" />
+        <img v-else-if="artwork.svg" :src="svgImage(artwork.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-16 w-full object-contain" />
       </button>
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-gray-800 dark:text-gray-100">
@@ -27,10 +28,12 @@
           <button v-for="item in models" :key="item.model" type="button" class="rounded-lg border px-3 py-2 text-xs" :class="item.model === selectedModel ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20' : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-gray-300'" :aria-pressed="item.model === selectedModel" @click="selectModel(item.model)">{{ item.model }}</button>
         </div>
         <div class="text-xs text-gray-500 dark:text-gray-400">{{ selectedModel }} · {{ selected ? time(selected.checked_at) : '—' }} · {{ t('channelMonitorV3.pelican.hourly') }}</div>
-        <div v-if="selected?.svg" class="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700">
-          <img :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-72 w-full object-contain sm:h-80" />
+        <div v-if="selected?.html || selected?.svg" class="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700">
+          <iframe v-if="selected.html" :key="selected.id" :srcdoc="pelicanHTMLDocument(selected.html)" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" class="h-[420px] w-full border-0" />
+          <img v-else-if="selected.svg" :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-72 w-full object-contain sm:h-80" />
         </div>
         <div v-else class="rounded-xl bg-gray-50 p-10 text-center text-sm text-gray-500 dark:bg-dark-800">{{ selected ? recordLabel(selected) : t('channelMonitorV3.pelican.empty') }}</div>
+        <p v-if="selected?.svg && !selected.html" class="text-xs text-gray-500">{{ t('channelMonitorV3.pelican.legacy') }}</p>
         <p v-if="loading" role="status" class="text-xs text-gray-500">{{ t('common.loading') }}</p>
         <p v-if="error" role="alert" class="text-xs text-red-600">{{ t('channelMonitorV3.pelican.loadFailed') }}</p>
         <div class="flex flex-wrap gap-2" :aria-label="t('channelMonitorV3.pelican.history')">
@@ -46,6 +49,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DOMPurify from 'dompurify'
+import { pelicanHTMLDocument } from '@/utils/pelicanArtwork'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { getPelicanHistory, type PelicanRecord, type PelicanSummary } from '@/api/channelMonitorV2'
 

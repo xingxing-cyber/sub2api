@@ -59,6 +59,12 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 	require.NoError(t, err, "model migration must be idempotent")
 	_, err = db.Exec(`INSERT INTO xingxing_pelican_rounds(group_id,model,slot,status,svg) VALUES(1,'gpt-6.2-astra',date_trunc('hour',NOW()),'success','<svg><circle r="2"/></svg>')`)
 	require.NoError(t, err, "Astra can run in the same group and hour as Sol")
+	migration, err = os.ReadFile("../../migrations/260_xingxing_pelican_html.sql")
+	require.NoError(t, err)
+	_, err = db.Exec(string(migration))
+	require.NoError(t, err)
+	_, err = db.Exec(string(migration))
+	require.NoError(t, err, "HTML migration must be idempotent")
 	s := &ChannelMonitorIntelligence{db: db}
 	id := int64(1)
 	m := &ChannelMonitorV2Matrix{Items: []ChannelMonitorV2MatrixRow{{Platform: PlatformOpenAI, GroupID: &id}}}
@@ -97,6 +103,8 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 
 	// A group enabled at 15:37 must not run again at the 16:00 boundary.
 	start := time.Date(2026, 12, 1, 15, 37, 0, 0, time.UTC)
+	_, err = db.Exec(`INSERT INTO xingxing_pelican_rounds(group_id,model,slot,status,prompt_version) VALUES(2,$1,$2,'success',1)`, pelican.Model, start.Add(-time.Minute))
+	require.NoError(t, err)
 	claimed, err := s.claimPelicanRound(context.Background(), 2, pelican.Model, start)
 	require.NoError(t, err)
 	require.NotZero(t, claimed)
@@ -136,4 +144,12 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, winners, "only one concurrent worker may claim the next rolling hour")
+	_, err = db.Exec(`INSERT INTO xingxing_pelican_rounds(group_id,model,slot,status,html,prompt_version) VALUES(1,$1,NOW()+INTERVAL '1 minute','success',$2,$3)`, pelican.Model, `<html><body><svg><circle r="5"/></svg></body></html>`, pelican.PromptVersion)
+	require.NoError(t, err)
+	require.NoError(t, s.attachPelican(context.Background(), m))
+	require.NotEmpty(t, m.Items[0].Pelican.Artwork.HTML)
+	require.Empty(t, m.Items[0].Pelican.Artwork.SVG)
+	history, err = v.PelicanHistory(context.Background(), 1, filter, pelican.Model)
+	require.NoError(t, err)
+	require.NotEmpty(t, history[0].HTML)
 }

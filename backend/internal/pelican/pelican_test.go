@@ -9,6 +9,7 @@ import (
 )
 
 const validArt = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><circle cx="80" cy="180" r="40" fill="#abc"><animateTransform attributeName="transform" type="rotate" from="0 80 180" to="360 80 180" dur="2s" repeatCount="indefinite"/></circle></svg>`
+const validHTML = `<!DOCTYPE html><html><head><title>鹈鹕</title></head><body>` + validArt + `</body></html>`
 
 func TestValidateSVG(t *testing.T) {
 	for _, raw := range []string{validArt, "```svg\n" + validArt + "\n```"} {
@@ -57,8 +58,8 @@ func TestDiagnosticCodesDoNotLeakUpstreamSecrets(t *testing.T) {
 	if len(r.Attempts) != 1 || r.Attempts[0].Error != "upstream_request_failed" {
 		t.Fatalf("unsafe failure %+v", r)
 	}
-	r = Run(context.Background(), []int64{1}, func(context.Context, int64) (string, error) { return `<svg><script/></svg>`, nil })
-	if r.Attempts[0].Error != "svg_unsupported_element" {
+	r = Run(context.Background(), []int64{1}, func(context.Context, int64) (string, error) { return `<html><body>No artwork</body></html>`, nil })
+	if r.Attempts[0].Error != "html_svg_missing" {
 		t.Fatalf("missing SVG failure %+v", r)
 	}
 }
@@ -72,10 +73,13 @@ func TestRunStopsAtFirstRenderableArtworkWithoutJudgingQuality(t *testing.T) {
 		if calls == 1 {
 			return "", errors.New("upstream failed")
 		}
-		return validArt, nil
+		return validHTML, nil
 	})
 	if r.Status != "success" || calls != 2 || len(r.Attempts) != 2 {
 		t.Fatalf("unexpected round %+v", r)
+	}
+	if r.HTML == "" || r.SVG != "" {
+		t.Fatal("HTML must be preserved, not reduced to SVG")
 	}
 	for _, n := range seen {
 		if n != 1 {
@@ -111,7 +115,7 @@ func TestRunPassesBoundedContext(t *testing.T) {
 		if !ok || time.Until(deadline) > AttemptTimeout {
 			t.Fatal("unbounded probe")
 		}
-		return validArt, nil
+		return validHTML, nil
 	})
 }
 
