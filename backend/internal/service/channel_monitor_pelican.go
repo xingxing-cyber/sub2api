@@ -255,11 +255,12 @@ func (w *pelicanResponseWriter) Write(p []byte) (int, error) {
 func (w *pelicanResponseWriter) WriteString(p string) (int, error) { return w.Write([]byte(p)) }
 
 func (s *ChannelMonitorIntelligence) pelicanAccountRequest(ctx context.Context, a *Account, key *APIKey, model string) (string, error) {
-	body, _ := json.Marshal(map[string]any{"model": model, "input": pelican.Prompt, "reasoning": map[string]string{"effort": "high"}, "max_output_tokens": 8000, "stream": false, "store": false, "tools": []any{}, "tool_choice": "none"})
-	w := &pelicanResponseWriter{ResponseRecorder: httptest.NewRecorder(), limit: 512 * 1024}
+	body, _ := json.Marshal(map[string]any{"model": model, "input": pelican.Prompt, "reasoning": map[string]string{"effort": "high"}, "max_output_tokens": 8000, "stream": true, "store": false, "tools": []any{}, "tool_choice": "none"})
+	w := &pelicanResponseWriter{ResponseRecorder: httptest.NewRecorder(), limit: pelican.MaxStreamBytes}
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body)).WithContext(ctx)
 	c.Request.Header.Set("Content-Type", "application/json")
+	c.Request.Header.Set("Accept", "text/event-stream")
 	c.Request.Header.Set("User-Agent", "sub2api-pelican-probe/1.0")
 	c.Set("api_key", key)
 	// Direct internal forwarding pins the selected account. It never charges an
@@ -277,12 +278,23 @@ func (s *ChannelMonitorIntelligence) pelicanAccountRequest(ctx context.Context, 
 	if w.Code < 200 || w.Code >= 300 {
 		return "", pelican.Failure(fmt.Sprintf("upstream_http_%d", w.Code))
 	}
-	raw, err := io.ReadAll(io.LimitReader(w.Body, 512*1024+1))
+	raw, err := io.ReadAll(io.LimitReader(w.Body, pelican.MaxStreamBytes+1))
 	if err != nil {
 		return "", err
 	}
-	text, err := pelican.ResponseText(raw)
+	// Some compatible upstreams ignore stream=true and return completed JSON.
+	// The usual path receives SSE throughout generation, then publishes once.
+	var text string
+	if strings.Contains(w.Header().Get("Content-Type"), "text/event-stream") || !json.Valid(raw) {
+		text, err = pelican.StreamText(raw)
+	} else {
+		text, err = pelican.ResponseText(raw)
+	}
 	if err != nil {
+		var failure pelican.Failure
+		if errors.As(err, &failure) {
+			return "", failure
+		}
 		if strings.Contains(err.Error(), "response incomplete") {
 			return "", pelican.Failure("response_incomplete")
 		}
