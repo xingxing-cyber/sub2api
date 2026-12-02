@@ -60,3 +60,17 @@ Remove-Item Env:PELICAN_TEST_DSN
 7. 发现问题先停止新应用。若采用恢复数据库的完整回退，须配套恢复同一时点的应用数据、配置和已验证旧镜像，再启动。恢复会丢弃备份之后的写入，因此验证期间应保持维护窗口。仅切回旧镜像、保留新数据库结构的兼容性尚未在生产验证，不能直接保证。
 
 不要使用 `docker compose down -v`、清空卷、盲目清理旧镜像或重置仓库来完成此次更新。
+
+## 官方 v0.2.27 合并复验（2026-12-02）
+
+将官方稳定标签 `v0.2.27` 合并到 `feat/channel-pelican-local`，保留转盘、鹈鹕检测、每组自动策略、最近五轮历史及平台分类。唯一文本冲突位于 `UpstreamFailoverError`：同时保留自定义的 Grok 临时错误免停调标记和官方新增的输出前连接重置标记。官方这次更新没有增加数据库迁移，本分支原有迁移保持不变。
+
+复验通过：
+
+- 8 个前端测试文件、49 项测试，包括鹈鹕界面、监控设置、平台分类、账号停调阈值及分组模型配置。
+- 前端 TypeScript 类型检查及 Vite 生产构建。
+- 后端 service、handler、routes、repository 的相关测试，覆盖 Pelican、Grok、ConnectionReset、RetryAfter、CodexModels、OpenAIWS、OutputSpeed 与 Wheel 等测试名匹配项；并非整个后端测试套件。
+- 独立 PostgreSQL 的历史、权限、轮次去重、配置跨进程持久化及输出速度聚合测试。
+- Linux amd64 后端编译，包含最新前端资源。
+
+本机并行编译曾因内存不足中止；降低 Go 并发后重跑通过。依赖 `golang.org/x/image` 使用官方要求的 v0.45.0；默认下载源超时后通过项目已有镜像源下载，未降级依赖。未在本机重新构建 Docker 镜像，也未修改或重启服务器。
