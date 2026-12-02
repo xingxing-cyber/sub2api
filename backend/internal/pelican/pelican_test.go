@@ -119,6 +119,21 @@ func TestRunPassesBoundedContext(t *testing.T) {
 	})
 }
 
+func TestRunRejectsCompletedArtworkReturnedAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	result := Run(ctx, []int64{1, 2}, func(context.Context, int64) (string, error) {
+		calls++
+		cancel()
+		// A transport can finish draining a valid response after cancellation.
+		return validHTML, nil
+	})
+	if result.Status != "incomplete" || result.HTML != "" || calls != 1 {
+		t.Fatalf("published late artwork or continued canceled round: %+v calls=%d", result, calls)
+	}
+}
+
 func TestResponseTextRejectsErrorsAndUsesAssistantOnly(t *testing.T) {
 	text, err := ResponseText([]byte(`{"status":"completed","output":[{"type":"reasoning","content":[{"type":"output_text","text":"secret"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"svg"}]}]}`))
 	if err != nil || text != "svg" {

@@ -24,6 +24,8 @@ func TestPelicanDisabledQueuedJobsDoNotClaimOrProbe(t *testing.T) {
 		{Enabled: true, Pelican: &PelicanConfig{PelicanRule: PelicanRule{Enabled: false, IntervalMinutes: 60, Models: pelican.Models()}}},
 		{Enabled: true, Pelican: &PelicanConfig{PelicanRule: PelicanRule{Enabled: true, IntervalMinutes: 60, Models: []string{pelican.AstraModel}}}},
 	} {
+		cfg.Platforms = []ChannelMonitorV2PlatformConfig{{Platform: PlatformOpenAI, Enabled: true}}
+		cfg.GroupIDs = []int64{1}
 		// No DB or account service: this must return before claiming/probing.
 		s := &ChannelMonitorIntelligence{v2: pelicanDisabledConfigRepo{config: cfg}}
 		s.runPelicanGroup(context.Background(), IntelligenceGroup{ID: 1}, pelican.Model, pelican.Interval)

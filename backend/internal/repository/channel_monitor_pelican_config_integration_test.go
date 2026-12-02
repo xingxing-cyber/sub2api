@@ -9,11 +9,31 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 )
 
 func TestPelicanPostgresConfigPersistence(t *testing.T) {
+	// A fresh process has no repository instance or in-memory config from the
+	// writer. Read the saved settings through a new connection after restart.
+	if restartDSN := os.Getenv("PELICAN_RESTART_TEST_DSN"); restartDSN != "" {
+		db, err := sql.Open("postgres", restartDSN)
+		require.NoError(t, err)
+		defer db.Close()
+		cfg, err := (&channelMonitorV2Repository{db: db}).GetConfig(context.Background())
+		require.NoError(t, err)
+		require.NotNil(t, cfg.Pelican)
+		require.True(t, cfg.Pelican.Enabled)
+		require.Equal(t, 240, cfg.Pelican.IntervalMinutes)
+		require.Equal(t, []string{"gpt-6.2-sol"}, cfg.Pelican.Models)
+		require.Len(t, cfg.Pelican.Groups, 1)
+		require.Equal(t, int64(9), cfg.Pelican.Groups[0].GroupID)
+		require.False(t, cfg.Pelican.Groups[0].Enabled)
+		require.Equal(t, 720, cfg.Pelican.Groups[0].IntervalMinutes)
+		require.Equal(t, []string{"gpt-6.2-astra"}, cfg.Pelican.Groups[0].Models)
+		return
+	}
 	dsn := os.Getenv("PELICAN_TEST_DSN")
 	if dsn == "" {
 		t.Skip("isolated PostgreSQL required")
@@ -48,6 +68,15 @@ func TestPelicanPostgresConfigPersistence(t *testing.T) {
 	reloaded, err := r.GetConfig(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, cfg.Pelican, reloaded.Pelican)
+	require.NoError(t, db.Close())
+	child := exec.Command(os.Args[0], "-test.run=^TestPelicanPostgresConfigPersistence$")
+	child.Env = append(os.Environ(), "PELICAN_RESTART_TEST_DSN="+dsn+"&search_path="+schema)
+	output, err := child.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	db, err = sql.Open("postgres", dsn+"&search_path="+schema)
+	require.NoError(t, err)
+	defer db.Close()
+	r = &channelMonitorV2Repository{db: db}
 	_, err = r.UpdateConfig(context.Background(), *cfg, cfg.Version)
 	require.ErrorIs(t, err, service.ErrChannelMonitorV2ConfigConflict)
 	// Older clients omit the new field; unrelated saves must preserve it.

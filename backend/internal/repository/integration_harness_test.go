@@ -5,6 +5,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -49,6 +50,18 @@ func TestMain(m *testing.M) {
 	if err := timezone.Init("UTC"); err != nil {
 		log.Printf("failed to init timezone: %v", err)
 		os.Exit(1)
+	}
+	// These tests own disposable schemas and do not use the Docker-backed
+	// shared fixtures. Restrict the opt-in to their anchored test names so a
+	// wider suite cannot accidentally run without its normal dependencies.
+	if os.Getenv("PELICAN_TEST_STANDALONE") == "1" {
+		flag.Parse()
+		run := flag.Lookup("test.run").Value.String()
+		if os.Getenv("PELICAN_TEST_DSN") == "" || (run != "^TestPelicanPostgres" && run != "^TestPelicanPostgresConfigPersistence$") {
+			log.Print("standalone pelican tests require PELICAN_TEST_DSN and an explicit TestPelicanPostgres filter")
+			os.Exit(1)
+		}
+		os.Exit(m.Run())
 	}
 
 	if !dockerIsAvailable(ctx) {
