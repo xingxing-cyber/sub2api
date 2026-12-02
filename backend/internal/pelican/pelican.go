@@ -22,8 +22,22 @@ const (
 	AttemptTimeout = 8 * time.Minute
 	RoundTimeout   = 12 * time.Minute
 	MaxSVGBytes    = 64 * 1024
-	PromptVersion  = 2
-	Prompt         = `直接开始创建一个名字叫super-002-6.2-astra-鹈鹕的HTML，内容是SVG绘制一个鹈鹕骑自行车的2D动画，你不需要任何测试，不要读取当前目录下任何文件，思考久一点`
+	PromptVersion  = 3
+	Prompt         = `创建一个完整、可独立运行的 HTML，用 SVG、CSS 和 JavaScript
+绘制一只鹈鹕骑自行车的精致 2D 动画。
+
+采用复古海岸明信片风格，配色柔和、构图协调。鹈鹕是画面主体，
+具有清晰的长喙、喉囊和羽毛层次，戴骑行帽、系红围巾。
+自行车结构合理，包含辐条、链条、脚踏、挡泥板、车灯和邮袋。
+
+实现自然的骑行动作：双腿交替踩踏，脚始终贴合踏板，
+车轮旋转与道路移动协调，身体轻微起伏，围巾随风摆动。
+
+背景包含海湾、灯塔、帆船、云和海鸟，通过不同移动速度形成景深。
+加入细腻的渐变、阴影和纸张质感，但避免装饰抢过主体。
+
+提供暂停/继续和速度调节，适配不同屏幕。
+所有资源内嵌，不依赖外部库。认真处理造型、比例和动画细节。`
 )
 
 func Models() []string { return []string{Model, AstraModel} }
