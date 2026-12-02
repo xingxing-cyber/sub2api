@@ -12,6 +12,17 @@ const art: PelicanRecord = { id: 1, checked_at: new Date().toISOString(), status
 const mountTest = (props = {}) => mount(PelicanTest, { props: { groupId: 1, groupName: '测试渠道', summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: art, artwork: art }, historyLoader: vi.fn(async () => [art]), ...props }, global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh: { ...zh, common: { loading: '加载中' } } } })], stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show" role="dialog"><slot /></div>' } } } })
 
 describe('PelicanTest', () => {
+  it('uses configured intervals and does not call paused historical results stale', () => {
+    const old = { ...art, checked_at: new Date(Date.now() - 3 * 3600_000).toISOString() }
+    const w = mountTest({ summary: {model:'gpt-6.2-sol',interval_seconds:4*3600,auto_enabled:true,latest:old,artwork:old} })
+    expect(w.text()).toContain('每 4 小时一次')
+    expect(w.text()).not.toContain('检测已过期')
+    w.unmount()
+    const paused = mountTest({summary:{model:'gpt-6.2-sol',interval_seconds:3600,auto_enabled:false,latest:old,artwork:old}})
+    expect(paused.text()).toContain('自动检测已暂停')
+    expect(paused.text()).not.toContain('检测已过期')
+    paused.unmount()
+  })
   it('does not expose paid manual tests to ordinary viewers', () => {
     const w = mountTest()
     expect(w.text()).not.toContain('立即测试')

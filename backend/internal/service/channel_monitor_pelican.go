@@ -32,6 +32,7 @@ type PelicanRecord struct {
 type PelicanSummary struct {
 	Model           string         `json:"model"`
 	IntervalSeconds int            `json:"interval_seconds"`
+	AutoEnabled     bool           `json:"auto_enabled"`
 	Latest          *PelicanRecord `json:"latest"`
 	Artwork         *PelicanRecord `json:"artwork"`
 }
@@ -71,7 +72,11 @@ func (s *ChannelMonitorIntelligence) tickPelican() {
 	sem := s.pelicanSemaphore()
 	var wg sync.WaitGroup
 	for _, group := range groups {
-		for _, model := range pelican.Models() {
+		rule := cfg.Pelican.RuleFor(group.ID)
+		if !rule.Enabled {
+			continue
+		}
+		for _, model := range rule.Models {
 			select {
 			case sem <- struct{}{}:
 			case <-ctx.Done():
@@ -82,7 +87,7 @@ func (s *ChannelMonitorIntelligence) tickPelican() {
 			go func(g IntelligenceGroup, model string) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				s.runPelicanGroup(ctx, g, model)
+				s.runPelicanGroup(ctx, g, model, rule.interval())
 			}(group, model)
 		}
 	}
@@ -99,8 +104,24 @@ func (s *ChannelMonitorIntelligence) prunePelicanHistory(ctx context.Context) er
 	return err
 }
 
-func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, group IntelligenceGroup, model string) {
-	roundID, err := s.claimPelicanRound(parent, group.ID, model, time.Now().UTC())
+func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, group IntelligenceGroup, model string, interval time.Duration) {
+	// A group may have waited for a concurrency slot while its settings changed.
+	// Re-read before claiming so disabled or deselected jobs do not start later.
+	if s.v2 != nil {
+		cfg, err := s.v2.GetConfig(parent)
+		if err != nil || cfg == nil || !cfg.Enabled {
+			return
+		}
+		rule := cfg.Pelican.RuleFor(group.ID)
+		if !rule.tests(model) || !cfg.allowsPelicanGroup(group.ID) {
+			return
+		}
+		if s.settings != nil && !s.settings.GetChannelMonitorRuntime(parent).PassiveAggregationAllowed() {
+			return
+		}
+		interval = rule.interval()
+	}
+	roundID, _, err := s.claimPelicanRoundMode(parent, group.ID, model, time.Now().UTC(), false, interval)
 	if err != nil {
 		slog.Warn("pelican: claim failed", "group_id", group.ID, "error", err)
 		return
@@ -185,7 +206,11 @@ func (s *ChannelMonitorIntelligence) claimPelicanRound(ctx context.Context, grou
 	return id, err
 }
 
-func (s *ChannelMonitorIntelligence) claimPelicanRoundMode(ctx context.Context, groupID int64, model string, now time.Time, manual bool) (int64, bool, error) {
+func (s *ChannelMonitorIntelligence) claimPelicanRoundMode(ctx context.Context, groupID int64, model string, now time.Time, manual bool, intervals ...time.Duration) (int64, bool, error) {
+	interval := pelican.Interval
+	if len(intervals) > 0 {
+		interval = intervals[0]
+	}
 	if !pelican.SupportsModel(model) {
 		return 0, false, errors.New("unsupported pelican model")
 	}
@@ -224,8 +249,8 @@ func (s *ChannelMonitorIntelligence) claimPelicanRoundMode(ctx context.Context, 
 	 SELECT $1,$2,$2,'running',$3,$4 WHERE NOT EXISTS (
 	 SELECT 1 FROM xingxing_pelican_rounds WHERE group_id=$1 AND model=$3 AND (
 	 (status='running' AND checked_at>$2::timestamptz-INTERVAL '25 minutes') OR
-	 (NOT $5 AND prompt_version=$4 AND slot>$2::timestamptz-INTERVAL '1 hour'))
-	 ) ON CONFLICT(group_id,model,slot) DO NOTHING RETURNING id`, groupID, now, model, pelican.PromptVersion, manual).Scan(&id)
+	 (NOT $5 AND prompt_version=$4 AND slot>$2::timestamptz-($6*INTERVAL '1 second')))
+	 ) ON CONFLICT(group_id,model,slot) DO NOTHING RETURNING id`, groupID, now, model, pelican.PromptVersion, manual, interval.Seconds()).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -325,6 +350,14 @@ func (s *ChannelMonitorIntelligence) attachPelican(ctx context.Context, m *Chann
 	if len(ids) == 0 {
 		return nil
 	}
+	var cfg *ChannelMonitorV2Config
+	if s.v2 != nil {
+		var err error
+		cfg, err = s.v2.GetConfig(ctx)
+		if err != nil {
+			return err
+		}
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT g.id,m.model,p.id,p.checked_at,p.status,p.latency_ms,a.id,a.checked_at,a.svg,a.latency_ms,a.html
 	 FROM groups g CROSS JOIN unnest($2::text[]) WITH ORDINALITY m(model,position)
 	 LEFT JOIN LATERAL (SELECT id,checked_at,status,latency_ms FROM xingxing_pelican_rounds WHERE group_id=g.id AND model=m.model ORDER BY slot DESC LIMIT 1) p ON TRUE
@@ -344,7 +377,12 @@ func (s *ChannelMonitorIntelligence) attachPelican(ctx context.Context, m *Chann
 		if err := rows.Scan(&groupID, &model, &id, &at, &status, &latency, &aid, &aat, &svg, &alatency, &html); err != nil {
 			return err
 		}
-		v := &PelicanSummary{Model: model, IntervalSeconds: 3600}
+		var settings *PelicanConfig
+		if cfg != nil {
+			settings = cfg.Pelican
+		}
+		rule := settings.RuleFor(groupID)
+		v := &PelicanSummary{Model: model, IntervalSeconds: int(rule.interval().Seconds()), AutoEnabled: rule.tests(model)}
 		if id.Valid {
 			v.Latest = &PelicanRecord{ID: id.Int64, Model: model, CheckedAt: at.Time, Status: status.String, LatencyMs: int(latency.Int64)}
 			if v.Latest.Status == "running" && time.Since(at.Time) > 25*time.Minute {

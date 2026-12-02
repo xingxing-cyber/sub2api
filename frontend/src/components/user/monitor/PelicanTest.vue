@@ -16,7 +16,7 @@
           {{ t('channelMonitorV3.pelican.title') }}
           <span class="rounded px-1.5 py-0.5 text-[10px]" :class="statusClass">{{ statusLabel }}</span>
         </div>
-        <p class="mt-1 text-[10px] text-gray-500 dark:text-gray-400">{{ selectedModel }} · {{ t('channelMonitorV3.pelican.hourly') }}</p>
+        <p class="mt-1 text-[10px] text-gray-500 dark:text-gray-400">{{ selectedModel }} · {{ scheduleLabel }}</p>
         <p v-if="artwork" class="mt-1 text-[10px] tabular-nums text-gray-500 dark:text-gray-400">{{ time(artwork.checked_at) }} · {{ (artwork.latency_ms / 1000).toFixed(1) }}s</p>
         <p v-if="isPrevious" class="mt-1 text-[10px] text-amber-700 dark:text-amber-400">{{ t('channelMonitorV3.pelican.previous') }}</p>
         <div class="mt-2 flex flex-wrap items-center gap-3">
@@ -44,7 +44,7 @@
           <div class="space-y-1.5 text-xs text-gray-500 dark:text-gray-400">
             <div class="font-medium text-gray-800 dark:text-gray-200">{{ selected ? recordLabel(selected) : statusLabel }}</div>
             <div class="tabular-nums">{{ selected ? time(selected.checked_at) : '—' }}</div>
-            <div>{{ t('channelMonitorV3.pelican.hourly') }}<span v-if="selected?.latency_ms"> · {{ (selected.latency_ms / 1000).toFixed(1) }}s</span></div>
+            <div>{{ scheduleLabel }}<span v-if="selected?.latency_ms"> · {{ (selected.latency_ms / 1000).toFixed(1) }}s</span></div>
           </div>
           <button v-if="canRun && groupId" type="button" class="btn btn-secondary w-full !px-3 !py-2 text-xs disabled:opacity-50" :disabled="runDisabled" @click="testNow">{{ runLabel }}</button>
           <p v-if="runError" role="alert" class="text-xs text-red-600">{{ runError }}</p>
@@ -90,13 +90,14 @@ const models = computed(() => (props.summaries?.length ? props.summaries : props
   if (!local) return item
   const localID = local.latest?.id || 0
   const remoteID = item.latest?.id || 0
-  return localID > remoteID || (localID === remoteID && (local.latest?.status !== 'running' || item.latest?.status === 'running')) ? local : item
+  return localID > remoteID || (localID === remoteID && (local.latest?.status !== 'running' || item.latest?.status === 'running')) ? { ...local, interval_seconds: item.interval_seconds, auto_enabled: item.auto_enabled } : item
 }))
 const activeSummary = computed(() => models.value.find(item => item.model === selectedModel.value))
 const artwork = computed(() => activeSummary.value?.artwork)
+const scheduleLabel = computed(() => activeSummary.value?.auto_enabled === false ? t('channelMonitorV3.pelican.autoPaused') : t('channelMonitorV3.pelican.everyHours', { hours: (activeSummary.value?.interval_seconds || 3600) / 3600 }))
 function statusOf(summary?: PelicanSummary) {
   const latest = summary?.latest
-  if (latest && Date.now() - Date.parse(latest.checked_at) > 2 * 3600_000) return 'stale'
+  if (latest && summary?.auto_enabled !== false && Date.now() - Date.parse(latest.checked_at) > (summary?.interval_seconds || 3600) * 2000) return 'stale'
   return latest?.status || 'pending'
 }
 const status = computed(() => statusOf(activeSummary.value))
@@ -165,7 +166,7 @@ async function testNow() {
     starting.value = false
     runningModel.value = model
     const previous = models.value.find(item => item.model === model)
-    updated.value[model] = { model, interval_seconds: 3600, latest: { id: run.round_id, model, checked_at: new Date().toISOString(), status: 'running', latency_ms: 0 }, artwork: previous?.artwork || null }
+    updated.value[model] = { ...previous, model, interval_seconds: previous?.interval_seconds || 3600, latest: { id: run.round_id, model, checked_at: new Date().toISOString(), status: 'running', latency_ms: 0 }, artwork: previous?.artwork || null }
     const deadline = Date.now() + 13 * 60_000
     while (!request.signal.aborted && Date.now() < deadline) {
       const history = await (props.historyLoader || getPelicanHistory)(groupId, request.signal, model)
@@ -173,7 +174,7 @@ async function testNow() {
       const current = history.find(item => item.id === run.round_id)
       if (current) {
         const artwork = history.find(item => item.status === 'success') || previous?.artwork || null
-        updated.value[model] = { model, interval_seconds: 3600, latest: history[0] || current, artwork }
+        updated.value[model] = { ...previous, model, interval_seconds: previous?.interval_seconds || 3600, latest: history[0] || current, artwork }
         if (opened.value && selectedModel.value === model) {
           records.value = history
           if (current.status !== 'running') selected.value = current.status === 'success' ? current : artwork || current

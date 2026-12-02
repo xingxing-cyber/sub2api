@@ -102,6 +102,7 @@ export interface MonitorCoverage {
 }
 
 export interface MonitorConfig {
+  pelican?: PelicanConfig
   version: number
   enabled: boolean
   refresh_interval_seconds: 60 | 300
@@ -123,6 +124,14 @@ export interface MonitorConfig {
   /** Categories excluded from error_rate / health; still listed in error breakdown. */
   ignored_error_categories?: string[]
 }
+
+export interface PelicanRule {
+  enabled: boolean
+  interval_minutes: number
+  models: string[]
+}
+export interface PelicanGroupRule extends PelicanRule { group_id: number }
+export interface PelicanConfig extends PelicanRule { groups: PelicanGroupRule[] }
 
 /** Ordered taxonomy mirrored from backend ChannelMonitorV2ErrorCategories. */
 export const MONITOR_ERROR_CATEGORIES = [
@@ -186,6 +195,7 @@ export interface PelicanRecord {
 export interface PelicanSummary {
   model: string
   interval_seconds: number
+  auto_enabled?: boolean
   latest: PelicanRecord | null
   artwork: PelicanRecord | null
 }

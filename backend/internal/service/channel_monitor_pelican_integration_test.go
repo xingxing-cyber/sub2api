@@ -159,6 +159,11 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 	history, err = v.PelicanHistory(context.Background(), 1, filter, pelican.Model)
 	require.NoError(t, err)
 	require.NotEmpty(t, history[0].HTML)
+	s.v2 = pelicanIntegrationRepoWithConfig{config: &ChannelMonitorV2Config{Pelican: &PelicanConfig{PelicanRule: PelicanRule{Enabled: false, IntervalMinutes: 240, Models: pelican.Models()}}}}
+	require.NoError(t, s.attachPelican(context.Background(), m))
+	require.Equal(t, 14400, m.Items[0].Pelican.IntervalSeconds)
+	require.False(t, m.Items[0].Pelican.AutoEnabled)
+	require.NotEmpty(t, m.Items[0].Pelican.Artwork.HTML, "pausing must retain historical artwork")
 
 	// Manual runs bypass the hourly delay, but reuse active rounds and enforce
 	// a short cooldown. They also reset the next automatic hour.
@@ -169,6 +174,19 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, started)
 	require.NotZero(t, manualID)
+	// Configurable intervals use persisted starts rather than clock boundaries.
+	longStart := manualTime.Add(24 * time.Hour)
+	longID, started, err := s.claimPelicanRoundMode(context.Background(), 2, pelican.AstraModel, longStart, false, 4*time.Hour)
+	require.NoError(t, err)
+	require.True(t, started)
+	_, err = db.Exec(`UPDATE xingxing_pelican_rounds SET status='success' WHERE id=$1`, longID)
+	require.NoError(t, err)
+	tooSoon, _, err := s.claimPelicanRoundMode(context.Background(), 2, pelican.AstraModel, longStart.Add(3*time.Hour), false, 4*time.Hour)
+	require.NoError(t, err)
+	require.Zero(t, tooSoon)
+	next, _, err := s.claimPelicanRoundMode(context.Background(), 2, pelican.AstraModel, longStart.Add(4*time.Hour), false, 4*time.Hour)
+	require.NoError(t, err)
+	require.NotZero(t, next)
 	reused, started, err := s.claimPelicanRoundMode(context.Background(), 2, pelican.Model, manualTime.Add(time.Second), true)
 	require.NoError(t, err)
 	require.False(t, started)
@@ -184,4 +202,13 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, started)
 	require.NotZero(t, manualID)
+}
+
+type pelicanIntegrationRepoWithConfig struct {
+	ChannelMonitorV2Repository
+	config *ChannelMonitorV2Config
+}
+
+func (r pelicanIntegrationRepoWithConfig) GetConfig(context.Context) (*ChannelMonitorV2Config, error) {
+	return r.config, nil
 }

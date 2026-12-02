@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Select from '@/components/common/Select.vue'
 import MonitorSettingsPanel from '../MonitorSettingsPanel.vue'
+import PelicanSettings from '../PelicanSettings.vue'
 import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 import type { MonitorConfig } from '@/api/channelMonitorV2'
 
@@ -75,6 +76,20 @@ beforeEach(() => {
 })
 
 describe('MonitorSettingsPanel platform configuration', () => {
+  it('saves pelican rules alongside existing monitor settings', async () => {
+    mocks.groups.mockResolvedValue([{ id: 42, name: 'OpenAI group', platform: 'openai', status: 'active' }, { id: 43, name: 'Claude group', platform: 'anthropic', status: 'active' }])
+    const original = config()
+    const wrapper = await panel(original)
+    const child = wrapper.getComponent(PelicanSettings)
+    expect(child.props('groups')).toHaveLength(1)
+    const pelican = { enabled: false, interval_minutes: 240, models: ['gpt-6.2-sol'], groups: [{ group_id: 42, enabled: true, interval_minutes: 720, models: ['gpt-6.2-astra'] }] }
+    child.vm.$emit('update:modelValue', pelican)
+    await flushPromises()
+    await button(wrapper, 'save').trigger('click')
+    await flushPromises()
+    expect(mocks.updateConfig).toHaveBeenCalledWith({ ...original, pelican })
+    wrapper.unmount()
+  })
   it('adds a missing provider and saves its models without changing existing settings', async () => {
     const original = config()
     const wrapper = await panel(original)
