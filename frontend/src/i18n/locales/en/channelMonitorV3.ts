@@ -2,6 +2,9 @@
 export default {
   channelMonitorV3: {
     title: 'Channel status',
+    platformFilter: 'Filter channels by platform',
+    allPlatforms: 'All',
+    allPlatformsSummary: 'All platforms',
     intelligence: {
       title: 'Intelligence status',
       interval: 'Checked every {count} min',

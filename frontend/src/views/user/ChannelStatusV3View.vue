@@ -20,7 +20,14 @@
           <button v-for="option in ranges" :key="option.value" type="button" class="tab !px-2.5 !py-1 text-xs" :class="filter.range === option.value ? 'tab-active' : ''" @click="setRange(option.value)">{{ option.label }}</button>
           <span class="mx-1 hidden h-5 w-px bg-gray-200 dark:bg-dark-700 sm:block" />
           <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('channelMonitorV3.description') }}</span>
-          <span v-if="snapshot" class="ml-auto text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400">{{ t('channelMonitorV3.summary', { success: formatPercent(1 - (latestSnapshotMetrics?.error_rate ?? 0)), cache: formatPercent(latestSnapshotMetrics?.cache_rate ?? 0) }) }}</span>
+          <span v-if="snapshot" class="ml-auto text-xs font-medium tabular-nums text-gray-500 dark:text-gray-400">{{ t('channelMonitorV3.allPlatformsSummary') }} · {{ t('channelMonitorV3.summary', { success: formatPercent(1 - (latestSnapshotMetrics?.error_rate ?? 0)), cache: formatPercent(latestSnapshotMetrics?.cache_rate ?? 0) }) }}</span>
+        </div>
+        <div v-if="platformSections.length" class="flex gap-2 overflow-x-auto border-t border-gray-100 px-4 py-3 dark:border-dark-700 sm:px-5" role="group" :aria-label="t('channelMonitorV3.platformFilter')">
+          <button v-for="option in platformOptions" :key="option.value" type="button" class="inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium transition-colors" :class="selectedPlatform === option.value ? 'border-primary-300 bg-primary-50 text-primary-700 dark:border-primary-700 dark:bg-primary-900/20 dark:text-primary-300' : 'border-transparent text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-dark-700'" :aria-pressed="selectedPlatform === option.value" :data-platform-filter="option.value" @click="selectedPlatform = option.value">
+            <ProviderIcon v-if="option.value !== 'all'" :provider="option.value" :size="17" />
+            <span>{{ option.label }}</span>
+            <span class="rounded-md bg-black/5 px-1.5 py-0.5 text-[11px] tabular-nums dark:bg-white/10">{{ option.count }}</span>
+          </button>
         </div>
       </section>
 
@@ -30,7 +37,7 @@
       <EmptyState v-else-if="rows.length === 0" :title="t('channelMonitorV3.emptyTitle')" :description="t('channelMonitorV3.emptyDescription')" />
       <div v-else class="space-y-8">
         <section
-          v-for="(section, index) in platformSections"
+          v-for="(section, index) in visiblePlatformSections"
           :key="section.platform"
           :aria-labelledby="`monitor-platform-${index}`"
           :data-platform="section.platform"
@@ -123,6 +130,19 @@ const platformSections = computed(() => {
   return [...groups].map(([platform, rows]) => ({ platform, rows }))
     .sort((a, b) => rank(a.platform) - rank(b.platform) || a.platform.localeCompare(b.platform))
 })
+const selectedPlatform = ref<string | null>(null)
+const platformOptions = computed(() => [
+  ...platformSections.value.map(section => ({ value: section.platform, label: providerLabel(section.platform), count: section.rows.length })),
+  { value: 'all', label: t('channelMonitorV3.allPlatforms'), count: rows.value.length },
+])
+const visiblePlatformSections = computed(() => selectedPlatform.value === 'all'
+  ? platformSections.value
+  : platformSections.value.filter(section => section.platform === selectedPlatform.value))
+watch(platformSections, sections => {
+  if (selectedPlatform.value !== 'all' && !sections.some(section => section.platform === selectedPlatform.value)) {
+    selectedPlatform.value = sections[0]?.platform ?? null
+  }
+}, { immediate: true })
 const timelineLength = computed(() => ({ '90m': 18, '24h': 24, '7d': 14, '30d': 30 })[filter.value.range])
 const latestSnapshotMetrics = computed(() => {
   const trend = [...(snapshot.value?.trend ?? [])]

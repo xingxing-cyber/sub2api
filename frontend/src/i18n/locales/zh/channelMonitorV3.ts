@@ -2,6 +2,9 @@
 export default {
   channelMonitorV3: {
     title: '渠道状态',
+    platformFilter: '按平台查看渠道',
+    allPlatforms: '全部',
+    allPlatformsSummary: '全部平台概况',
     intelligence: {
       title: '降智状态',
       interval: '每 {count} 分钟检测',

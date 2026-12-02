@@ -71,7 +71,7 @@ describe('Channel status platform sections', () => {
     wrapper?.unmount()
     wrapper = undefined
   })
-  function render() {
+  function render(showAll = true) {
     wrapper = mount(ChannelStatusV3View, {
       global: { stubs: {
         AppLayout: { template: '<main><slot /></main>' },
@@ -81,8 +81,45 @@ describe('Channel status platform sections', () => {
         ChannelMonitorV3Card: true,
       } },
     })
+    // Existing section assertions explicitly exercise the optional All view.
+    if (showAll) void flushPromises().then(async () => {
+      const all = wrapper?.find('[data-platform-filter="all"]')
+      if (all?.exists()) await all.trigger('click')
+    })
     return wrapper
   }
+
+  it('defaults to one platform and switches without fetching or showing unrelated cards', async () => {
+    vi.mocked(api.getMatrix).mockResolvedValue(response([row('deepseek', 3), row('openai', 1), row('kimi', 2)]))
+    const view = render(false)
+    await flushPromises()
+    expect(view.findAll('section[data-platform]').map(s => s.attributes('data-platform'))).toEqual(['openai'])
+    expect(view.find('[data-platform-filter="openai"]').attributes('aria-pressed')).toBe('true')
+    const calls = vi.mocked(api.getMatrix).mock.calls.length
+    await view.get('[data-platform-filter="kimi"]').trigger('click')
+    expect(view.findAllComponents(ChannelMonitorV3Card).map(c => c.props('row').group_id)).toEqual([2])
+    expect(api.getMatrix).toHaveBeenCalledTimes(calls)
+    await view.get('[data-platform-filter="all"]').trigger('click')
+    expect(view.findAllComponents(ChannelMonitorV3Card)).toHaveLength(3)
+  })
+
+  it('keeps the selected platform after refresh and falls back when it disappears', async () => {
+    vi.mocked(api.getMatrix).mockResolvedValue(response([row('openai', 1), row('kimi', 2)]))
+    const view = render(false)
+    await flushPromises()
+    await view.get('[data-platform-filter="kimi"]').trigger('click')
+    vi.mocked(api.getMatrix).mockResolvedValue(response([row('openai', 1), row('kimi', 2), row('kimi', 3)]))
+    await view.get('button[title="common.refresh"]').trigger('click')
+    await flushPromises()
+    expect(view.get('[data-platform-filter="kimi"]').attributes('aria-pressed')).toBe('true')
+    expect(view.findAllComponents(ChannelMonitorV3Card)).toHaveLength(2)
+    vi.mocked(api.getMatrix).mockResolvedValue(response([row('deepseek', 4)]))
+    await view.get('button[title="common.refresh"]').trigger('click')
+    await flushPromises()
+    expect(view.find('[data-platform-filter="kimi"]').exists()).toBe(false)
+    expect(view.get('[data-platform-filter="deepseek"]').attributes('aria-pressed')).toBe('true')
+    expect(view.getComponent(ChannelMonitorV3Card).props('row').group_id).toBe(4)
+  })
 
   it('uses separate grids in OpenAI / Anthropic / Grok / Gemini order', async () => {
     vi.mocked(api.getMatrix).mockResolvedValue(response([
