@@ -87,12 +87,16 @@ func (s *ChannelMonitorIntelligence) tickPelican() {
 		}
 	}
 	wg.Wait()
-	// At most 24 hourly records per group. Artwork retention is independent of
-	// the passive monitor range; backups can still preserve older records.
-	_, err = s.db.ExecContext(ctx, `DELETE FROM xingxing_pelican_rounds p USING (SELECT id,ROW_NUMBER() OVER(PARTITION BY group_id,model ORDER BY slot DESC) n FROM xingxing_pelican_rounds) old WHERE p.id=old.id AND old.n>24`)
+	err = s.prunePelicanHistory(ctx)
 	if err != nil && ctx.Err() == nil {
 		slog.Warn("pelican: retention failed", "error", err)
 	}
+}
+
+// Keep the five newest rounds per group/model, regardless of outcome.
+func (s *ChannelMonitorIntelligence) prunePelicanHistory(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM xingxing_pelican_rounds p USING (SELECT id,ROW_NUMBER() OVER(PARTITION BY group_id,model ORDER BY slot DESC,id DESC) n FROM xingxing_pelican_rounds) old WHERE p.id=old.id AND old.n>$1`, pelican.HistoryLimit)
+	return err
 }
 
 func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, group IntelligenceGroup, model string) {
@@ -124,6 +128,8 @@ func (s *ChannelMonitorIntelligence) runPelicanClaimed(parent context.Context, g
 		_, err := s.db.ExecContext(saveCtx, `UPDATE xingxing_pelican_rounds SET status=$2,checked_at=NOW(),svg=$3,latency_ms=$4,attempts=$5,html=$6 WHERE id=$1`, roundID, result.Status, result.SVG, result.LatencyMs, string(attempts), result.HTML)
 		if err != nil {
 			slog.Warn("pelican: save failed", "group_id", group.ID, "error", err)
+		} else if err := s.prunePelicanHistory(saveCtx); err != nil {
+			slog.Warn("pelican: retention failed", "error", err)
 		}
 	}()
 	accounts, err := s.accountTest.accountRepo.ListSchedulableByGroupIDAndPlatform(ctx, group.ID, PlatformOpenAI)
@@ -388,7 +394,7 @@ func (s *ChannelMonitorV2Service) PelicanHistory(ctx context.Context, groupID in
 	if !allowed || !configured || s.intelligence == nil || s.intelligence.db == nil {
 		return nil, errors.New("pelican group unavailable")
 	}
-	rows, err := s.intelligence.db.QueryContext(ctx, `SELECT p.id,p.model,p.checked_at,p.status,p.latency_ms,p.svg,p.html FROM xingxing_pelican_rounds p JOIN groups g ON g.id=p.group_id WHERE p.group_id=$1 AND p.model=$2 AND g.deleted_at IS NULL AND g.platform='openai' AND g.status='active' ORDER BY p.slot DESC LIMIT 24`, groupID, model)
+	rows, err := s.intelligence.db.QueryContext(ctx, `SELECT p.id,p.model,p.checked_at,p.status,p.latency_ms,p.svg,p.html FROM xingxing_pelican_rounds p JOIN groups g ON g.id=p.group_id WHERE p.group_id=$1 AND p.model=$2 AND g.deleted_at IS NULL AND g.platform='openai' AND g.status='active' ORDER BY p.slot DESC,p.id DESC LIMIT $3`, groupID, model, pelican.HistoryLimit)
 	if err != nil {
 		return nil, err
 	}

@@ -19,6 +19,7 @@ const (
 	Model          = "gpt-6.2-sol"
 	AstraModel     = "gpt-6.2-astra"
 	Interval       = time.Hour
+	HistoryLimit   = 5
 	AttemptTimeout = 8 * time.Minute
 	RoundTimeout   = 12 * time.Minute
 	MaxSVGBytes    = 64 * 1024

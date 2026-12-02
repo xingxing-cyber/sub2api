@@ -99,7 +99,14 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 	require.NoError(t, err)
 	history, err = v.PelicanHistory(context.Background(), 1, filter, pelican.Model)
 	require.NoError(t, err)
-	require.Len(t, history, 24)
+	require.Len(t, history, 5)
+	require.NoError(t, s.prunePelicanHistory(context.Background()))
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM xingxing_pelican_rounds WHERE group_id=1 AND model=$1`, pelican.Model).Scan(&count))
+	require.Equal(t, 5, count)
+	// Retention is separate for each model; pruning Sol must not delete Astra.
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM xingxing_pelican_rounds WHERE group_id=1 AND model=$1`, pelican.AstraModel).Scan(&count))
+	require.Equal(t, 1, count)
 
 	// A group enabled at 15:37 must not run again at the 16:00 boundary.
 	start := time.Date(2026, 12, 1, 15, 37, 0, 0, time.UTC)
