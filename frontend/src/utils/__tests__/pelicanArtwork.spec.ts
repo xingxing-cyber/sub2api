@@ -1,10 +1,23 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { pelicanHTMLDocument } from '../pelicanArtwork'
+import { pelicanHTMLDocument, pelicanStaticHTMLDocument } from '../pelicanArtwork'
 
 let hostScript: HTMLScriptElement | undefined
 afterEach(() => { hostScript?.remove(); hostScript = undefined })
 
 describe('pelican artwork CSP', () => {
+  it('makes a static card preview without scripts, SVG motion or CSS animation', () => {
+    const source = `<html><head><style>@keyframes spin{to{transform:rotate(360deg)}}.wheel{animation:spin 1s linear infinite}</style></head><body><h1>Pelican Post</h1><svg><g class="wheel" style="animation:spin 1s infinite!important"><circle r="12"/><animateTransform attributeName="transform" type="rotate" to="360" dur="1s" repeatCount="indefinite"/></g><animate attributeName="opacity"/><animateMotion dur="1s"/><set attributeName="opacity" to="0"/></svg><script>requestAnimationFrame(loop)</script><iframe src="https://example.com"></iframe></body></html>`
+    const parsed = new DOMParser().parseFromString(pelicanStaticHTMLDocument(source), 'text/html')
+    expect(parsed.querySelector('h1')?.textContent).toBe('Pelican Post')
+    expect(parsed.querySelector('circle')?.getAttribute('r')).toBe('12')
+    expect(parsed.querySelectorAll('script,iframe,animate,animateTransform,animateMotion,set')).toHaveLength(0)
+    expect(parsed.querySelector('meta')?.content).toContain("script-src 'none'")
+    expect(parsed.querySelector('g')?.style.getPropertyValue('animation')).toBe('none')
+    expect(parsed.querySelector('g')?.style.getPropertyPriority('animation')).toBe('important')
+    expect(Array.from(parsed.querySelectorAll('style')).at(-1)?.textContent).toContain('animation:none!important')
+    expect(source).toContain('requestAnimationFrame(loop)')
+  })
+
   it('keeps inline animation when development has no page nonce', () => {
     const source = '<html><body><svg></svg><script>window.animation=1</script></body></html>'
     const result = pelicanHTMLDocument(source)

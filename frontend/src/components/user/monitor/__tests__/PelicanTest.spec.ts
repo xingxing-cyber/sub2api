@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import PelicanTest from '../PelicanTest.vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import zh from '@/i18n/locales/zh/channelMonitorV3'
 import type { PelicanRecord } from '@/api/channelMonitorV2'
 import * as monitorAPI from '@/api/channelMonitorV2'
@@ -64,6 +65,10 @@ describe('PelicanTest', () => {
   it('previews complete HTML in an isolated script-enabled iframe', async () => {
     const htmlArt = { ...art, svg: undefined, html: '<html><head><style>@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><svg><circle r="2"/></svg><script>window.animation=1</script></body></html>' }
     const w = mountTest({ summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: htmlArt, artwork: htmlArt }, historyLoader: vi.fn(async () => [htmlArt]) })
+    const thumbnail = w.find('iframe')
+    expect(thumbnail.attributes('sandbox')).toBe('')
+    expect(thumbnail.attributes('srcdoc')).not.toContain('<script>')
+    expect(thumbnail.attributes('srcdoc')).toContain("script-src 'none'")
     await w.find('button').trigger('click')
     await flushPromises()
     const frame = w.find('[role="dialog"] iframe')
@@ -74,6 +79,19 @@ describe('PelicanTest', () => {
     expect(frame.attributes('srcdoc')).toContain('<script>window.animation=1</script>')
     expect(w.find('script').exists()).toBe(false)
     expect(w.find('svg').exists()).toBe(false)
+    w.getComponent(BaseDialog).vm.$emit('close')
+    await flushPromises()
+    expect(w.findAll('iframe')).toHaveLength(1)
+    expect(w.find('iframe').attributes('sandbox')).toBe('')
+    w.unmount()
+  })
+  it('freezes legacy SVG thumbnails while preserving animation in the dialog', async () => {
+    const legacy = { ...art, svg: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"><animate attributeName="r" from="10" to="20" dur="1s" repeatCount="indefinite"/></circle></svg>' }
+    const w = mountTest({ summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: legacy, artwork: legacy }, historyLoader: vi.fn(async () => [legacy]) })
+    expect(decodeURIComponent(w.find('img').attributes('src'))).not.toContain('<animate')
+    await w.find('button').trigger('click')
+    await flushPromises()
+    expect(decodeURIComponent(w.find('[role="dialog"] img').attributes('src'))).toContain('<animate')
     w.unmount()
   })
   it('keeps model status and history separate when switching an open dialog', async () => {
@@ -143,10 +161,12 @@ describe('PelicanTest', () => {
     expect(source).not.toContain('onload')
     w.unmount()
   })
-  it('keeps declarative SVG animation in the isolated image', () => {
+  it('keeps declarative SVG animation in the isolated dialog image', async () => {
     const animated = { ...art, svg: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="2s" repeatCount="indefinite" /></circle></svg>' }
-    const w = mountTest({ summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: animated, artwork: animated } })
-    const source = decodeURIComponent(w.find('img').attributes('src'))
+    const w = mountTest({ summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: animated, artwork: animated }, historyLoader: vi.fn(async () => [animated]) })
+    await w.find('button').trigger('click')
+    await flushPromises()
+    const source = decodeURIComponent(w.find('[role="dialog"] img').attributes('src'))
     expect(source).toContain('animateTransform')
     expect(source).toContain('attributeName="transform"')
     w.unmount()

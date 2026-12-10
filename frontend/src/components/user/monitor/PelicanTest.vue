@@ -8,8 +8,8 @@
     </div>
     <div class="flex gap-3">
       <button v-if="artwork?.html || artwork?.svg" type="button" class="relative h-16 w-20 shrink-0 self-start overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700" :aria-label="t('channelMonitorV3.pelican.view')" @click="openHistory">
-        <iframe v-if="artwork.html" :key="artwork.id" :srcdoc="pelicanHTMLDocument(artwork.html)" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" tabindex="-1" aria-hidden="true" loading="lazy" class="pointer-events-none absolute left-0 top-0 h-[640px] w-[800px] origin-top-left scale-[0.1] border-0" />
-        <img v-else-if="artwork.svg" :src="svgImage(artwork.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-16 w-full object-contain" />
+        <iframe v-if="artwork.html" :key="artwork.id" :srcdoc="staticPreview" :title="t('channelMonitorV3.pelican.artwork')" sandbox="" referrerpolicy="no-referrer" tabindex="-1" aria-hidden="true" loading="lazy" class="pointer-events-none absolute left-0 top-0 h-[640px] w-[800px] origin-top-left scale-[0.1] border-0" />
+        <img v-else-if="artwork.svg" :src="svgImage(artwork.svg, true)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-16 w-full object-contain" />
       </button>
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-gray-800 dark:text-gray-100">
@@ -30,7 +30,7 @@
       <div class="grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_200px]">
         <div class="min-w-0 space-y-3">
           <div v-if="selected?.html || selected?.svg" class="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700">
-            <iframe v-if="selected.html" :key="selected.id" :srcdoc="pelicanHTMLDocument(selected.html)" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" class="h-[320px] w-full border-0 sm:h-[420px]" />
+            <iframe v-if="opened && selected.html" :key="selected.id" :srcdoc="animatedPreview" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" class="h-[320px] w-full border-0 sm:h-[420px]" />
             <img v-else-if="selected.svg" :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-[320px] w-full object-contain sm:h-[420px]" />
           </div>
           <div v-else class="grid h-[320px] place-items-center rounded-xl bg-gray-50 p-8 text-center text-sm text-gray-500 dark:bg-dark-800 sm:h-[420px]">{{ selected ? recordLabel(selected) : t('channelMonitorV3.pelican.empty') }}</div>
@@ -66,7 +66,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DOMPurify from 'dompurify'
-import { pelicanHTMLDocument } from '@/utils/pelicanArtwork'
+import { pelicanHTMLDocument, pelicanStaticHTMLDocument } from '@/utils/pelicanArtwork'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { getPelicanHistory, runPelicanNow, type PelicanRecord, type PelicanSummary } from '@/api/channelMonitorV2'
 
@@ -94,6 +94,8 @@ const models = computed(() => (props.summaries?.length ? props.summaries : props
 }))
 const activeSummary = computed(() => models.value.find(item => item.model === selectedModel.value))
 const artwork = computed(() => activeSummary.value?.artwork)
+const staticPreview = computed(() => artwork.value?.html ? pelicanStaticHTMLDocument(artwork.value.html) : '')
+const animatedPreview = computed(() => opened.value && selected.value?.html ? pelicanHTMLDocument(selected.value.html) : '')
 const scheduleLabel = computed(() => activeSummary.value?.auto_enabled === false ? t('channelMonitorV3.pelican.autoPaused') : t('channelMonitorV3.pelican.everyHours', { hours: (activeSummary.value?.interval_seconds || 3600) / 3600 }))
 function statusOf(summary?: PelicanSummary) {
   const latest = summary?.latest
@@ -109,14 +111,15 @@ const isPrevious = computed(() => artwork.value && activeSummary.value?.latest?.
 function time(value: string) { return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value)) }
 function recordLabel(item: PelicanRecord) { return t(`channelMonitorV3.pelican.states.${item.status}`) }
 const imageCache = new Map<string, string>()
-function svgImage(svg: string) {
-  const cached = imageCache.get(svg)
+function svgImage(svg: string, still = false) {
+  const key = `${still ? 'static:' : 'animated:'}${svg}`
+  const cached = imageCache.get(key)
   if (cached) return cached
-  const clean = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: false }, ADD_TAGS: ['animate', 'animateTransform', 'animateMotion', 'mpath'], ADD_ATTR: ['attributeName', 'attributeType', 'from', 'to', 'by', 'values', 'keyTimes', 'keySplines', 'keyPoints', 'calcMode', 'dur', 'begin', 'end', 'repeatCount', 'repeatDur', 'additive', 'accumulate', 'restart'], FORBID_TAGS: ['style', 'a', 'foreignObject', 'image', 'script'], FORBID_ATTR: ['style'] })
+  const clean = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: false }, ADD_TAGS: ['animate', 'animateTransform', 'animateMotion', 'mpath'], ADD_ATTR: ['attributeName', 'attributeType', 'from', 'to', 'by', 'values', 'keyTimes', 'keySplines', 'keyPoints', 'calcMode', 'dur', 'begin', 'end', 'repeatCount', 'repeatDur', 'additive', 'accumulate', 'restart'], FORBID_TAGS: ['style', 'a', 'foreignObject', 'image', 'script', ...(still ? ['animate', 'animateTransform', 'animateMotion', 'set', 'discard', 'mpath'] : [])], FORBID_ATTR: ['style'] })
   // An image document is isolated from the app; never v-html model output.
   const result = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(clean)}`
   if (imageCache.size >= 25) imageCache.clear()
-  imageCache.set(svg, result)
+  imageCache.set(key, result)
   return result
 }
 async function openHistory() {
