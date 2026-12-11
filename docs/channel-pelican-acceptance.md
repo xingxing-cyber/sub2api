@@ -74,3 +74,21 @@ Remove-Item Env:PELICAN_TEST_DSN
 - Linux amd64 后端编译，包含最新前端资源。
 
 本机并行编译曾因内存不足中止；降低 Go 并发后重跑通过。依赖 `golang.org/x/image` 使用官方要求的 v0.45.0；默认下载源超时后通过项目已有镜像源下载，未降级依赖。未在本机重新构建 Docker 镜像，也未修改或重启服务器。
+
+## 官方 v0.2.28 合并复验（2026-12-11）
+
+合并官方稳定标签 `v0.2.28`（`aa5d53fe8`），以 `e857d5989` 为自定义功能基线。保留转盘、支付主动补单、Grok 临时错误免停调、鹈鹕按组配置及最近五轮历史、主站 CSP 下的动画播放和列表静态预览。
+
+四处冲突分别位于网关 failover 元数据、支付到账状态更新、支付生命周期及其测试。网关同时保留官方 `UpstreamRetryAfter` 与自定义 `SkipAccountTempUnschedule`；支付使用官方过期订单回调恢复逻辑和查单失败宽限期，同时保留现有可恢复订单主动查单范围及支付提供方能力判断。
+
+验证记录：
+
+- 前端 12 个文件、207 项相关测试通过，覆盖转盘、鹈鹕设置与权限展示、静态预览、平台筛选、分组配置及账号编辑。
+- TypeScript 检查和 Vite 生产构建通过；构建仍有既有的大资源块、Browserslist 提示。
+- 后端 service、handler、routes、repository 中 Pelican、Grok、重试、Codex、WebSocket、OutputSpeed、Wheel、Payment、Reconcile、Composite、Ollama 等匹配测试通过；另行通过 apicompat、config、payment/provider 测试。未声称执行全部后端套件。
+- 真实隔离 PostgreSQL 的三项鹈鹕测试通过：历史权限及保留、配置跨进程持久化、输出速度聚合。
+- 新增迁移 `243_ollama_cloud_channel_monitor_provider.sql` 在临时事务内执行两次成功，既有 provider 行保留，新增 Ollama Cloud 行可写入，测试事务已回滚；未修改既有迁移。
+- Chrome 下复验主站 nonce CSP：动画及暂停/继续正常，主站内容、存储、网络隔离保留；12 张列表预览均无运行中的 JS、CSS、SVG 动画，前后截图一致。
+- 国际化键检查 3 项通过；Linux amd64 后端编译通过，包含本次 Vite 构建的前端资源。未在本机执行 Docker 镜像构建。
+
+服务器核实仍运行 `0.2.27 / fc4a43c72`，项目 `deploy`，三个 Compose 文件为原始配置、wheel 和 pelican 覆盖。磁盘约剩余 26GB。本次本地验证未连接生产数据库或触发实际上游探测。部署需先构建唯一标签镜像，再重新备份当前生产数据，沿用现有 Compose 和数据卷切换；12 月 3 日备份不能代替本次部署前的新备份。
