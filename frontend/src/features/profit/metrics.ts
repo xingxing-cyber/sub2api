@@ -35,19 +35,26 @@ export const amount = (s: Summary, k: 'profit' | 'cost') => (known(s) ? money(s[
 export const tone = (profit: number, revenue: number) =>
   profit < 0 ? 'negative' : profit === 0 ? '' : profit < revenue * 0.05 ? 'thin' : 'positive'
 export const formatTime = (iso: string) => beijing(new Date(iso)).replace('T', ' ')
+// A flat multiplier and a price per image cannot be applied to the same denominator.
+export function saleUnits(row: Summary) {
+  if (!row.image_requests) return row.base
+  return row.image_requests === row.count ? row.image_count : 0
+}
 export function simulate(row: Summary, rate: number, target: number) {
+  const units = saleUnits(row)
   if (
     !known(row) ||
-    row.base <= 0 ||
+    units <= 0 ||
     row.missing ||
     !(rate > 0 && rate <= 10000 && target >= 0 && target < 100)
   )
     return null
-  const revenue = Number((row.base * rate).toFixed(10))
-  const floor = row.cost / row.base / (1 - target / 100)
+  const revenue = Number((units * rate).toFixed(10))
+  const floor = row.cost / units / (1 - target / 100)
+  const precision = row.image_requests ? 1e8 : 1e4
   return {
     revenue,
     profit: Number((revenue - row.cost).toFixed(10)),
-    floor: Math.ceil(floor * 10000 - 1e-9) / 10000
+    floor: Math.ceil(floor * precision - 1e-9) / precision
   }
 }

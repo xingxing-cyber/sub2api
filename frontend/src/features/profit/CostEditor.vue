@@ -73,12 +73,15 @@
               </div>
             </td>
             <td>
-              <span v-if="a.multiplier !== null">{{ a.estimated ? '≈' : '' }}{{ Number(a.multiplier) }}×</span
-              ><span v-else class="thin">{{ t('profit.missing') }}</span>
+              <div v-if="a.multiplier != null">{{ a.estimated ? '≈' : '' }}{{ Number(a.multiplier) }}×</div>
+              <div v-if="a.image_price != null">{{ a.image_estimated ? '≈' : '' }}{{ perImage(a.image_price) }}</div>
+              <span v-if="a.multiplier == null && a.image_price == null" class="thin">{{ t('profit.missing') }}</span>
             </td>
             <td>{{ periodCost.has(a.id) ? money(periodCost.get(a.id)!) : '—' }}</td>
             <td>
-              {{ a.effective_at ? formatTime(a.effective_at) : '—' }}
+              <div v-if="a.multiplier != null && a.effective_at">{{ formatTime(a.effective_at) }}</div>
+              <div v-if="a.image_price != null && a.image_effective_at">{{ formatTime(a.image_effective_at) }}</div>
+              <span v-if="a.multiplier == null && a.image_price == null">—</span>
               <div v-if="a.next" class="hint">{{ t('profit.scheduled') }} {{ formatTime(a.next) }}</div>
             </td>
             <td>
@@ -110,7 +113,7 @@
         :class="{ 'opacity-60': r.superseded }"
       >
         <div class="flex items-center justify-between">
-          <b>{{ r.multiplier ? `${r.estimated ? '≈' : ''}${Number(r.multiplier)}×` : t('profit.missing') }}</b
+          <b>{{ t(r.mode === 'image' ? 'profit.byImage' : 'profit.byRate') }} · {{ rulePrice(r) }}</b
           ><span v-if="r.superseded">{{ t('profit.replaced') }}</span
           ><button v-else class="text-primary-600" @click="correct(r)">{{ t('profit.historyUse') }}</button>
         </div>
@@ -134,6 +137,17 @@
             {{ targets.map((a) => `#${a.id} ${a.name}`).join(' · ') }}
           </p>
         </div>
+        <fieldset>
+          <legend class="mb-2">{{ t('profit.mode') }}</legend>
+          <div class="grid grid-cols-2 gap-3">
+            <label v-for="method in methods" :key="method" class="flex cursor-pointer items-center gap-2 rounded-lg border p-3"
+              :class="mode === method ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300' : 'border-gray-200 dark:border-dark-600'">
+              <input v-model="mode" type="radio" :value="method" name="purchase-mode" @change="resetValue" />
+              {{ t(method === 'image' ? 'profit.byImage' : 'profit.byRate') }}
+            </label>
+          </div>
+          <p class="hint mt-2">{{ t(mode === 'image' ? 'profit.imageHint' : 'profit.rateHint') }}</p>
+        </fieldset>
         <label class="block"
           >{{ t('profit.effective')
           }}<input v-model="at" class="input mt-1" type="datetime-local" step="1" required
@@ -142,13 +156,13 @@
         <label class="block"><input v-model="clear" type="checkbox" /> {{ t('profit.clear') }}</label>
         <template v-if="!clear">
           <label class="block"
-            >{{ t('profit.rate')
+            >{{ t(mode === 'image' ? 'profit.imagePrice' : 'profit.rate')
             }}<input
               v-model.trim="rate"
               class="input mt-1"
               type="text"
               inputmode="decimal"
-              placeholder="0.12"
+              :placeholder="mode === 'image' ? '0.005' : '0.12'"
               required
           /></label>
           <p v-if="rate && !valid" class="text-rose-500">{{ t('profit.invalid') }}</p>
@@ -175,7 +189,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { profitAPI, type CostAccount, type CostRule, type ProfitReport } from '@/api/profit'
+import { profitAPI, type CostAccount, type CostRule, type CostMode, type ProfitReport } from '@/api/profit'
 import { beijing, formatTime, known, money } from './metrics'
 const props = defineProps<{ accounts: CostAccount[]; loading: boolean; report?: ProfitReport }>()
 const emit = defineEmits<{ saved: []; saving: [value: boolean] }>()
@@ -192,10 +206,11 @@ const host = ref('*'),
 const active = computed(() => props.accounts.filter((a) => archived.value || !a.archived))
 const groups = computed(() => new Map(active.value.flatMap((a) => Object.entries(a.groups))))
 const hosts = computed(() => [...new Set(active.value.map((a) => a.host))].sort())
+const pendingIds = computed(() => new Set(props.report?.accounts.filter((r) => r.missing).map((r) => r.account_id)))
 const filtered = computed(() =>
   active.value.filter(
     (a) =>
-      (!missing.value || a.multiplier === null) &&
+      (!missing.value || (a.multiplier == null && a.image_price == null) || pendingIds.value.has(a.id)) &&
       (!group.value || group.value in a.groups) &&
       (host.value === '*' || host.value === a.host) &&
       `${a.id} ${a.name} ${a.host}`.toLowerCase().includes(query.value.toLowerCase())
@@ -226,6 +241,14 @@ function selectAll() {
 const targets = ref<CostAccount[]>([]),
   past = ref<CostAccount | null>(null),
   rules = ref<CostRule[]>([])
+const methods: CostMode[] = ['multiplier', 'image']
+const mode = ref<CostMode>('multiplier')
+const perImage = (value: string) => t('profit.perImage', { price: Number(value) })
+function rulePrice(r: CostRule) {
+  const price = r.mode === 'image' ? r.image_price : r.multiplier
+  if (!price) return t('profit.missing')
+  return (r.estimated ? '≈' : '') + (r.mode === 'image' ? perImage(price) : Number(price) + '×')
+}
 const saving = ref(false),
   reading = ref(false),
   estimated = ref(false),
@@ -257,8 +280,12 @@ async function history(a: CostAccount) {
 function edit(list: CostAccount[]) {
   targets.value = list
   at.value = beijing()
-  rate.value = ''
+  mode.value = list.every((a) => a.image_price != null && a.multiplier == null) ? 'image' : 'multiplier'
   note.value = ''
+  resetValue()
+}
+function resetValue() {
+  rate.value = ''
   estimated.value = false
   clear.value = false
 }
@@ -269,7 +296,9 @@ function correct(r: CostRule) {
   at.value = beijing(new Date(r.effective_at))
   estimated.value = r.estimated
   note.value = r.note
-  rate.value = r.multiplier || ''
+  mode.value = r.mode
+  rate.value = r.image_price || r.multiplier || ''
+  clear.value = !rate.value
 }
 function close() {
   if (!saving.value) targets.value = []
@@ -282,7 +311,9 @@ async function save() {
     await profitAPI.save({
       targets: targets.value.map(({ id, revision }) => ({ id, revision })),
       effective_at: new Date(at.value + '+08:00').toISOString(),
-      multiplier: clear.value ? '' : rate.value,
+      mode: mode.value,
+      multiplier: !clear.value && mode.value === 'multiplier' ? rate.value : '',
+      image_price: !clear.value && mode.value === 'image' ? rate.value : '',
       clear: clear.value,
       estimated: !clear.value && estimated.value,
       note: note.value

@@ -10,6 +10,7 @@
               v-for="key in [
                 'group',
                 'count',
+                ...(report.total.image_requests ? ['images'] : []),
                 'revenue',
                 'pending',
                 'average',
@@ -44,9 +45,17 @@
                 <span v-else class="pl-4">#{{ r.account_id }} {{ names.get(r.account_id) }}</span>
               </td>
               <td>{{ r.count.toLocaleString() }}</td>
+              <td v-if="report.total.image_requests">{{ r.image_count ? r.image_count.toLocaleString() : '—' }}</td>
               <td>{{ money(r.revenue) }}</td>
               <td :class="{ thin: r.missing }">{{ money(r.pending) }}</td>
-              <td>{{ r.base > 0 ? `${Number((r.cost / r.base).toFixed(6))}×` : '—' }}</td>
+              <td>
+                <template v-if="r.image_requests">
+                  {{ r.image_requests === r.count && !r.missing && r.image_count
+                    ? t('profit.perImage', { price: Number((r.cost / r.image_count).toFixed(8)) })
+                    : '—' }}
+                </template>
+                <template v-else>{{ r.base > 0 ? Number((r.cost / r.base).toFixed(6)) + '×' : '—' }}</template>
+              </td>
               <td>{{ amount(r, 'cost') }}</td>
               <td :class="tone(r.profit, r.covered)">{{ amount(r, 'profit') }}</td>
               <td :class="tone(r.profit, r.covered)">{{ percent(r.profit, r.covered) }}</td>

@@ -8,6 +8,8 @@ const group: Summary = {
   group_id: 1,
   account_id: 0,
   count: 3,
+  image_count: 0,
+  image_requests: 0,
   estimated: 0,
   missing: 0,
   losses: 0,
@@ -30,6 +32,11 @@ describe('wallet analysis', () => {
     expect(simulate(group, 0.12, 10)?.profit).toBe(-10)
     expect(simulate(group, 0.13, 0)?.profit).toBe(0)
     expect(simulate(group, 0.13, 100)).toBeNull()
+  })
+  it('simulates a four-image request by quantity and rejects a mixed group', () => {
+    const batch = { ...group, count: 1, image_requests: 1, image_count: 4, base: 0, cost: 0.02 }
+    expect(simulate(batch, 0.02, 75)).toEqual({ revenue: 0.08, profit: 0.06, floor: 0.02 })
+    expect(simulate({ ...batch, count: 2, base: 10 }, 0.02, 75)).toBeNull()
   })
   it('uses Shanghai month boundaries even for overseas browsers', () => {
     const clock = new Date('2026-12-31T16:01:00Z')

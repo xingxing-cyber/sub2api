@@ -60,9 +60,9 @@
                       log: r.id,
                       user: r.user_id,
                       upstream: r.upstream,
-                      sale: r.rate,
-                      buyBase: money(r.base),
-                      rate: r.buy,
+                      ...(r.image_price != null
+                        ? { images: r.image_count, imagePrice: r.image_price, imageSale: Number((r.revenue / r.image_count).toFixed(8)) }
+                        : { sale: r.rate, buyBase: money(r.base), rate: r.buy }),
                       io: `${r.input} / ${r.output}`,
                       cache: `${r.read} / ${r.write}`
                     })"

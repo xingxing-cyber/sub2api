@@ -5,6 +5,8 @@ export interface ProfitRange {
   to: string
 }
 export interface Summary {
+  image_count: number
+  image_requests: number
   bucket: string
   group_id: number
   group_name: string
@@ -29,7 +31,11 @@ export interface ProfitReport {
   wheel: number
   bonus: number
 }
+export type CostMode = 'multiplier' | 'image'
 export interface CostAccount {
+  image_price: string | null
+  image_estimated: boolean
+  image_effective_at: string | null
   id: number
   name: string
   host: string
@@ -42,6 +48,8 @@ export interface CostAccount {
   next: string | null
 }
 export interface CostChange {
+  mode: CostMode
+  image_price: string
   targets: Pick<CostAccount, 'id' | 'revision'>[]
   effective_at: string
   multiplier: string
@@ -50,6 +58,8 @@ export interface CostChange {
   note: string
 }
 export interface CostRule {
+  mode: CostMode
+  image_price: string | null
   id: number
   effective_at: string
   multiplier: string | null
@@ -60,6 +70,8 @@ export interface CostRule {
   superseded: boolean
 }
 export interface Loss {
+  image_price: number | null
+  image_count: number
   id: number
   created_at: string
   group_id: number

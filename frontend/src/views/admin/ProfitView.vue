@@ -113,7 +113,7 @@ const loading = computed(() => loadingAccounts.value || loadingReport.value)
 const report = ref<ProfitReport>(),
   accounts = ref<CostAccount[]>([])
 const names = computed(() => new Map(accounts.value.map((a) => [a.id, a.name])))
-const unpriced = computed(() => accounts.value.filter((a) => !a.archived && a.multiplier == null).length)
+const unpriced = computed(() => accounts.value.filter((a) => !a.archived && a.multiplier == null && a.image_price == null).length)
 const lossFilter = ref({ group: -1, account: 0 })
 function openLosses(group: number, account: number) {
   lossFilter.value = { group, account }
