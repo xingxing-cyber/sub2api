@@ -317,6 +317,12 @@ const BatchImageIcon = {
     )
 }
 
+const ProfitIcon = {
+  render: () => h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, [
+    h('path', { d: 'M3 17l6-6 4 4 8-9m-6 0h6v6M3 21h18' })
+  ])
+}
+
 const ChartIcon = {
   render: () =>
     h(
@@ -844,6 +850,7 @@ const adminNavItems = computed((): NavItem[] => {
       ],
     },
     { path: '/admin/usage', label: t('nav.usage'), icon: ChartIcon },
+    { path: '/admin/profit', label: t('profit.title'), icon: ProfitIcon, hideInSimpleMode: true },
     { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: ShieldIcon, hideInSimpleMode: true }
   ]
 

@@ -1,0 +1,121 @@
+.profit-page {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.profit-page h2 {
+  font-weight: 650;
+  font-size: 1rem;
+}
+.profit-page .profit-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  background: rgb(135 148 172 / 0.11);
+  border-radius: 0.8rem;
+}
+.profit-page .profit-tabs button {
+  border-radius: 0.6rem;
+  padding: 0.55rem 0.85rem;
+  font-size: 0.875rem;
+  color: #64748b;
+  font-weight: 500;
+}
+.profit-page .profit-tabs button[aria-pressed='true'] {
+  color: #235acf;
+  background: white;
+  box-shadow: 0 1px 4px #17255419;
+  font-weight: 650;
+}
+.dark .profit-page .profit-tabs button {
+  color: #b0bdd3;
+}
+.dark .profit-page .profit-tabs button[aria-pressed='true'] {
+  background: #334155;
+  color: #93c5fd;
+}
+.profit-page table {
+  width: 100%;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 0.85rem;
+}
+.profit-page :is(td, th) {
+  padding: 0.85rem 0.7rem;
+  border-bottom: 1px solid rgb(148 163 184 / 0.17);
+}
+.profit-page :is(td, th):first-child {
+  text-align: left;
+}
+.profit-page th {
+  font-weight: 500;
+  color: #64748b;
+  background: rgb(135 148 172 / 0.06);
+}
+.profit-page tbody tr:hover,
+.profit-page .sub {
+  background: rgb(135 148 172 / 0.06);
+}
+.profit-page .hint,
+.profit-page .blank {
+  font-size: 0.795rem;
+  line-height: 1.65;
+  color: #64748b;
+}
+.profit-page .blank {
+  text-align: center;
+  padding: 4rem 1rem;
+}
+.profit-page .paging {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.85rem;
+  font-size: 0.8rem;
+  margin-top: 1rem;
+}
+.profit-page .link {
+  font-size: 0.825rem;
+  font-weight: 550;
+  color: #2563cf;
+}
+.profit-page .negative {
+  color: #df3258;
+}
+.profit-page .positive {
+  color: #05815e;
+}
+.profit-page .thin {
+  color: #aa6207;
+}
+.dark .profit-page :is(.hint, .blank, th) {
+  color: #a3b2c6;
+}
+.dark .profit-page .negative {
+  color: #fb7185;
+}
+.dark .profit-page .positive {
+  color: #34d399;
+}
+.dark .profit-page .thin {
+  color: #fbbf24;
+}
+.dark .profit-page .link {
+  color: #93c5fd;
+}
+@media (max-width: 640px) {
+  .profit-page .profit-tabs {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow: auto;
+  }
+  .profit-page .profit-tabs button {
+    white-space: nowrap;
+    flex: 1;
+    padding: 0.55rem 0.45rem;
+    font-size: 0.8rem;
+  }
+  .profit-page .input[type='date'] {
+    max-width: 45%;
+  }
+}

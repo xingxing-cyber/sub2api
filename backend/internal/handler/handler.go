@@ -47,6 +47,7 @@ type AdminHandlers struct {
 
 // Handlers contains all HTTP handlers
 type Handlers struct {
+	Profit           *ProfitHandler
 	DailyWheel       *DailyWheelHandler
 	Auth             *AuthHandler
 	User             *UserHandler

@@ -33,6 +33,14 @@ func RegisterAdminRoutes(
 	// 受限密钥的账户操作走独立资源校验，普通管理员保持原处理器。
 	admin.Use(h.Admin.Account.ScopedAdminKeyAccounts)
 	registerDailyWheelAdminRoutes(admin, h)
+	if h.Profit != nil {
+		profit := admin.Group("/profit", h.Profit.RequireAdmin)
+		profit.GET("/report", h.Profit.Report)
+		profit.GET("/losses", h.Profit.Losses)
+		profit.GET("/accounts", h.Profit.Accounts)
+		profit.GET("/accounts/:id/history", h.Profit.History)
+		profit.POST("/rates", h.Profit.SaveRates)
+	}
 	{
 		// 部署与运营合规确认
 		registerAdminComplianceRoutes(admin, h)
