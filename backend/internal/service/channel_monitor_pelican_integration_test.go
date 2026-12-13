@@ -19,7 +19,7 @@ import (
 type pelicanIntegrationRepo struct{ ChannelMonitorV2Repository }
 
 func (pelicanIntegrationRepo) GetConfig(context.Context) (*ChannelMonitorV2Config, error) {
-	return &ChannelMonitorV2Config{Enabled: true, GroupIDs: []int64{1}}, nil
+	return &ChannelMonitorV2Config{Enabled: true, GroupIDs: []int64{1}, Pelican: &PelicanConfig{PelicanRule: PelicanRule{Enabled: true, IntervalMinutes: 60, Models: pelican.Models()}}}, nil
 }
 
 func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
@@ -65,7 +65,7 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.Exec(string(migration))
 	require.NoError(t, err, "HTML migration must be idempotent")
-	s := &ChannelMonitorIntelligence{db: db}
+	s := &ChannelMonitorIntelligence{db: db, v2: pelicanIntegrationRepo{}}
 	id := int64(1)
 	m := &ChannelMonitorV2Matrix{Items: []ChannelMonitorV2MatrixRow{{Platform: PlatformOpenAI, GroupID: &id}}}
 	require.NoError(t, s.attachPelican(context.Background(), m))
@@ -164,6 +164,15 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 	require.Equal(t, 14400, m.Items[0].Pelican.IntervalSeconds)
 	require.False(t, m.Items[0].Pelican.AutoEnabled)
 	require.NotEmpty(t, m.Items[0].Pelican.Artwork.HTML, "pausing must retain historical artwork")
+
+	s.v2 = pelicanIntegrationRepoWithConfig{config: &ChannelMonitorV2Config{Pelican: &PelicanConfig{PelicanRule: PelicanRule{Enabled: true, IntervalMinutes: 60, Models: []string{"gpt-6.3-astra"}}}}}
+	require.NoError(t, s.attachPelican(context.Background(), m))
+	require.Len(t, m.Items[0].PelicanModels, 1)
+	require.Equal(t, "gpt-6.3-astra", m.Items[0].Pelican.Model)
+	require.Nil(t, m.Items[0].Pelican.Artwork)
+	s.v2 = pelicanIntegrationRepo{}
+	require.NoError(t, s.attachPelican(context.Background(), m))
+	require.NotEmpty(t, m.Items[0].Pelican.Artwork.HTML)
 
 	// Manual runs bypass the hourly delay, but reuse active rounds and enforce
 	// a short cooldown. They also reset the next automatic hour.

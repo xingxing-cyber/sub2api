@@ -1,9 +1,14 @@
 package service
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/pelican"
 )
@@ -19,6 +24,7 @@ type PelicanGroupRule struct {
 }
 type PelicanConfig struct {
 	PelicanRule
+	Prompt *string            `json:"prompt,omitempty"`
 	Groups []PelicanGroupRule `json:"groups"`
 }
 
@@ -48,7 +54,7 @@ func (cfg *ChannelMonitorV2Config) allowsPelicanGroup(groupID int64) bool {
 
 func (cfg *PelicanConfig) RuleFor(groupID int64) PelicanRule {
 	if cfg == nil {
-		return PelicanRule{Enabled: true, IntervalMinutes: 60, Models: pelican.Models()}
+		return PelicanRule{IntervalMinutes: 60, Models: []string{}}
 	}
 	rule := cfg.PelicanRule
 	for _, group := range cfg.Groups {
@@ -65,21 +71,41 @@ func (cfg *PelicanConfig) RuleFor(groupID int64) PelicanRule {
 func (rule PelicanRule) interval() time.Duration {
 	return time.Duration(rule.IntervalMinutes) * time.Minute
 }
-func (rule PelicanRule) tests(model string) bool {
-	if !rule.Enabled {
-		return false
+func (cfg *PelicanConfig) promptText() string {
+	if cfg != nil && cfg.Prompt != nil && strings.TrimSpace(*cfg.Prompt) != "" {
+		return *cfg.Prompt
 	}
-	for _, m := range rule.Models {
-		if m == model {
-			return true
-		}
-	}
-	return false
+	return pelican.Prompt
 }
+
+// Retain the built-in version and record a stable fingerprint, not the prompt text.
+func pelicanPromptVersion(text string) int {
+	if text == pelican.Prompt {
+		return pelican.PromptVersion
+	}
+	digest := sha256.Sum256([]byte(text))
+	return 4 + int(binary.BigEndian.Uint32(digest[:4])&0x3fffffff)
+}
+
+func (rule PelicanRule) includes(model string) bool { return slices.Contains(rule.Models, model) }
+func (rule PelicanRule) tests(model string) bool    { return rule.Enabled && rule.includes(model) }
 
 func normalizePelicanConfig(cfg *PelicanConfig) error {
 	if cfg == nil {
 		return nil
+	}
+	if cfg.Prompt != nil {
+		text := strings.TrimSpace(*cfg.Prompt)
+		if text == "" || utf8.RuneCountInString(text) > 6000 || strings.ContainsRune(text, 0) {
+			return fmt.Errorf("%w: pelican prompt must be 1 to 6000 characters", ErrChannelMonitorV2InvalidConfig)
+		}
+		cfg.Prompt = &text
+		if text == pelican.Prompt {
+			cfg.Prompt = nil
+		}
+	}
+	if cfg.Groups == nil {
+		cfg.Groups = []PelicanGroupRule{}
 	}
 	validate := func(rule *PelicanRule) error {
 		switch rule.IntervalMinutes {
@@ -87,13 +113,21 @@ func normalizePelicanConfig(cfg *PelicanConfig) error {
 		default:
 			return fmt.Errorf("%w: pelican interval must be 60, 120, 240, 360, 720 or 1440 minutes", ErrChannelMonitorV2InvalidConfig)
 		}
-		rule.Models = normalizeStringSet(rule.Models)
-		for _, m := range rule.Models {
+		models := []string{}
+		for _, raw := range rule.Models {
+			m := strings.TrimSpace(raw)
+			if !slices.Contains(models, m) {
+				models = append(models, m)
+			}
+			if len(models) > 6 {
+				return fmt.Errorf("%w: select up to six pelican models", ErrChannelMonitorV2InvalidConfig)
+			}
 			if !pelican.SupportsModel(m) {
 				return fmt.Errorf("%w: unsupported pelican model", ErrChannelMonitorV2InvalidConfig)
 			}
 		}
-		if len(rule.Models) == 0 {
+		rule.Models = models
+		if rule.Enabled && len(rule.Models) == 0 {
 			return fmt.Errorf("%w: select at least one pelican model", ErrChannelMonitorV2InvalidConfig)
 		}
 		return nil

@@ -35,7 +35,9 @@ func TestPelicanStreamingGatewayCollectsCompleteHTML(t *testing.T) {
 			account := newOpenAIImageGenerationControlTestAccount()
 			account.Extra = map[string]any{"openai_passthrough": true}
 			s := &ChannelMonitorIntelligence{accountTest: &AccountTestService{openaiGatewayService: gateway}}
-			text, err := s.pelicanAccountRequest(context.Background(), account, &APIKey{ID: 1}, pelican.Model)
+			text, err := s.pelicanAccountRequest(context.Background(), account, &APIKey{ID: 1}, "gpt-6.3-astra", "Draw a cycling pelican as an HTML document")
+			require.Equal(t, "Draw a cycling pelican as an HTML document", gjson.GetBytes(upstream.lastBody, "input").String())
+			require.Equal(t, "gpt-6.3-astra", gjson.GetBytes(upstream.lastBody, "model").String())
 			require.True(t, gjson.GetBytes(upstream.lastBody, "stream").Bool())
 			require.Equal(t, "high", gjson.GetBytes(upstream.lastBody, "reasoning.effort").String())
 			if truncated {

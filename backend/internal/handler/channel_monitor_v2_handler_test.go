@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -24,7 +25,7 @@ func TestPelicanRunRequiresAdminBeforeAccessingService(t *testing.T) {
 		c, _ := gin.CreateTestContext(recorder)
 		c.Request = httptest.NewRequest(http.MethodPost, "/pelican/1/run", nil)
 		c.Set(string(middleware.ContextKeyUserRole), role)
-		NewChannelMonitorV2Handler(nil, nil).RunPelican(c)
+		NewChannelMonitorV2Handler(nil, nil, nil).RunPelican(c)
 		require.Equal(t, http.StatusForbidden, recorder.Code)
 	}
 }
@@ -53,7 +54,7 @@ func TestChannelMonitorV2MatrixHandlerRejectsInvalidGroupBy(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodGet, "/channel-monitor-v2/matrix?group_by=invalid", nil)
-	h := NewChannelMonitorV2Handler(service.NewChannelMonitorV2Service(nil), nil)
+	h := NewChannelMonitorV2Handler(service.NewChannelMonitorV2Service(nil), nil, nil)
 	h.Matrix(c)
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
@@ -64,7 +65,7 @@ func TestChannelMonitorV2ScopeKeepsAdminGlobalWhenAuthorizationDependencyMissing
 	c, _ := gin.CreateTestContext(recorder)
 	c.Set(string(middleware.ContextKeyUserRole), service.RoleAdmin)
 	filter := service.ChannelMonitorV2Filter{GroupIDs: []int64{99}}
-	h := NewChannelMonitorV2Handler(nil, nil)
+	h := NewChannelMonitorV2Handler(nil, nil, nil)
 	require.True(t, h.scopeFilter(c, &filter, true))
 	require.Equal(t, []int64{99}, filter.GroupIDs)
 	require.False(t, filter.RestrictGroups)
@@ -76,7 +77,7 @@ func TestChannelMonitorV2ScopeFailsClosedForOrdinaryViewerWithoutAuthorizationDe
 	c, _ := gin.CreateTestContext(recorder)
 	c.Set(string(middleware.ContextKeyUserRole), "user")
 	filter := service.ChannelMonitorV2Filter{}
-	h := NewChannelMonitorV2Handler(nil, nil)
+	h := NewChannelMonitorV2Handler(nil, nil, nil)
 	require.False(t, h.scopeFilter(c, &filter, false))
 	require.Equal(t, http.StatusInternalServerError, recorder.Code)
 	require.False(t, filter.RestrictGroups)
@@ -119,4 +120,40 @@ func TestChannelMonitorV2ScopeFilterLeavesAdminUnrestricted(t *testing.T) {
 	require.False(t, filter.RestrictGroups)
 	require.Nil(t, filter.AllowedGroupIDs)
 	require.Empty(t, authorizer.calls)
+}
+
+func TestPelicanPromptOwnerAndRedaction(t *testing.T) {
+	h := &ChannelMonitorV2Handler{firstAdmin: func(context.Context) (*service.User, error) { return &service.User{ID: 11}, nil }}
+	text := "private instructions"
+	cfg := &service.ChannelMonitorV2Config{Pelican: &service.PelicanConfig{Prompt: &text}}
+	for _, tc := range []struct {
+		role, method string
+		id           int64
+		allowed      bool
+	}{
+		{"admin", "jwt", 11, true}, {"admin", "jwt", 12, false}, {"admin", "admin_api_key", 11, false}, {"user", "jwt", 11, false},
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/config", nil)
+		c.Set(string(middleware.ContextKeyUserRole), tc.role)
+		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: tc.id})
+		c.Set("auth_method", tc.method)
+		require.Equal(t, tc.allowed, h.mayEditPelicanPrompt(c))
+		resp := monitorConfigForAdmin(cfg, tc.allowed)
+		require.Equal(t, tc.allowed, resp.Pelican.Prompt != nil)
+		require.Equal(t, tc.allowed, resp.DefaultPrompt != "")
+		require.NotNil(t, cfg.Pelican.Prompt)
+	}
+}
+
+func TestPelicanPromptWriteDeniedForSecondaryAdmin(t *testing.T) {
+	h := &ChannelMonitorV2Handler{firstAdmin: func(context.Context) (*service.User, error) { return &service.User{ID: 11}, nil }}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPut, "/config", strings.NewReader(`{"pelican":{"prompt":"replace the prompt"},"can_edit_pelican_prompt":true}`))
+	c.Set(string(middleware.ContextKeyUserRole), service.RoleAdmin)
+	c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 12})
+	c.Set("auth_method", "jwt")
+	h.UpdateConfig(c)
+	require.Equal(t, http.StatusForbidden, w.Code)
 }

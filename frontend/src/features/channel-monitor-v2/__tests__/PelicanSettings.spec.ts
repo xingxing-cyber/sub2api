@@ -3,6 +3,8 @@ import { describe, it, expect, vi } from 'vitest'
 import PelicanSettings from '../PelicanSettings.vue'
 import type { PelicanConfig } from '@/api/channelMonitorV2'
 
+vi.mock('@/api/admin', () => ({ adminAPI: { groups: { getModelAllowlistCandidates: vi.fn(async () => ['mapped/visual']) } } }))
+vi.mock('@/composables/useModelWhitelist', () => ({ getModelsByPlatform: () => ['gpt-6.3-astra'] }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 describe('PelicanSettings', () => {
@@ -31,11 +33,31 @@ describe('PelicanSettings', () => {
     w.unmount()
   })
 
-  it('retains at least one model and can pause all automatic tests', async () => {
+  it('can pause all automatic tests', async () => {
     const w=mount(PelicanSettings,{props:{modelValue:{enabled:true,interval_minutes:60,models:['gpt-6.2-sol'],groups:[]},groups:[]}})
-    expect(w.find('input[type="checkbox"]').attributes('disabled')).toBeDefined()
+    expect(w.find('textarea').exists()).toBe(false)
     await w.find('[role="switch"]').trigger('click')
     expect((w.emitted('update:modelValue')!.at(-1)![0] as PelicanConfig).enabled).toBe(false)
+    w.unmount()
+  })
+  it('adds a custom model and edits or restores the owner prompt without enabling paid tests', async () => {
+    const w = mount(PelicanSettings, { props: { groups: [], canEditPrompt: true, defaultPrompt: 'Original' } })
+    expect(w.get('textarea').element.value).toBe('Original')
+    const field = w.get('input[list]')
+    await field.setValue('relay/vision-v3')
+    await field.trigger('keydown.enter')
+    const result = w.emitted('update:modelValue')!.at(-1)![0] as PelicanConfig
+    expect(result).toMatchObject({ models: ['relay/vision-v3'], enabled: false })
+    await w.setProps({ modelValue: result })
+    await field.setValue('relay/vision-v3')
+    await field.trigger('keydown.enter')
+    expect(w.emitted('update:modelValue')).toHaveLength(1)
+    await w.get('textarea').setValue('New prompt')
+    const edited = w.emitted('update:modelValue')!.at(-1)![0] as PelicanConfig
+    expect(edited.prompt).toBe('New prompt')
+    await w.setProps({ modelValue: edited })
+    await w.findAll('button').find(b => b.text().includes('restorePrompt'))!.trigger('click')
+    expect(w.emitted('update:modelValue')!.at(-1)![0]).toMatchObject({ prompt: 'Original' })
     w.unmount()
   })
 })

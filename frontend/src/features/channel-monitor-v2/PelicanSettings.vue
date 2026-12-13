@@ -15,15 +15,18 @@
             <option v-for="minutes in intervals" :key="minutes" :value="minutes">{{ intervalLabel(minutes) }}</option>
           </select>
         </label>
-        <fieldset class="space-y-2">
+        <fieldset class="min-w-0 space-y-2">
           <legend class="text-xs text-gray-600 dark:text-gray-300">{{ t('channelMonitorV3.pelican.defaultModels') }}</legend>
-          <div class="flex flex-wrap gap-3">
-            <label v-for="model in models" :key="model" class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-200">
-              <input type="checkbox" :checked="config.models.includes(model)" :disabled="config.models.length === 1 && config.models.includes(model)" @change="toggleModel(model)">
-              {{ model }}
-            </label>
-          </div>
+          <PelicanModelPicker :model-value="config.models" :required="config.enabled" @update:model-value="setConfig({ models: $event })" />
         </fieldset>
+      </div>
+      <div v-if="canEditPrompt && defaultPrompt" class="space-y-2">
+        <div class="flex items-center justify-between gap-3 text-xs">
+          <label for="pelican-prompt" class="font-medium text-gray-700 dark:text-gray-200">{{ t('channelMonitorV3.pelican.prompt') }}</label>
+          <button type="button" class="text-primary-600 disabled:opacity-50" :disabled="prompt === defaultPrompt" @click="setConfig({ prompt: defaultPrompt })">{{ t('channelMonitorV3.pelican.restorePrompt') }}</button>
+        </div>
+        <textarea id="pelican-prompt" class="input min-h-36 resize-y text-sm leading-relaxed" rows="6" maxlength="6000" :value="prompt" @input="setConfig({ prompt: ($event.target as HTMLTextAreaElement).value })" />
+        <div class="flex justify-between gap-2 text-xs text-gray-500"><span :class="{ 'text-amber-600': !prompt.trim() }">{{ t('channelMonitorV3.pelican.promptHint') }}</span><span class="tabular-nums">{{ prompt.length }}/6000</span></div>
       </div>
       <p class="rounded-xl bg-gray-50 px-3 py-2 text-xs leading-relaxed text-gray-500 dark:bg-dark-900 dark:text-gray-400">{{ t('channelMonitorV3.pelican.costHint') }}</p>
     </div>
@@ -44,12 +47,9 @@
           <select class="input !w-auto !py-1.5 text-xs" :aria-label="`${group.name} ${t('channelMonitorV3.pelican.defaultInterval')}`" :value="override(group.id)!.interval_minutes" @change="setRule(group.id, { interval_minutes: Number(($event.target as HTMLSelectElement).value) })">
             <option v-for="minutes in intervals" :key="minutes" :value="minutes">{{ intervalLabel(minutes) }}</option>
           </select>
-          <label v-for="model in models" :key="model" class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-200">
-            <input type="checkbox" :checked="override(group.id)!.models.includes(model)" :disabled="override(group.id)!.models.length === 1 && override(group.id)!.models.includes(model)" @change="toggleModel(model, group.id)">
-            {{ model }}
-          </label>
+          <PelicanModelPicker class="w-full sm:min-w-64 sm:flex-1" :group-id="group.id" :model-value="override(group.id)!.models" :required="override(group.id)!.enabled" @update:model-value="setRule(group.id, { models: $event })" />
         </div>
-        <p v-else class="text-xs text-gray-400">{{ t('channelMonitorV3.pelican.inheritRule') }} · {{ intervalLabel(config.interval_minutes) }} · {{ config.models.join(' / ') }}</p>
+        <p v-else class="break-words text-xs text-gray-400">{{ t('channelMonitorV3.pelican.inheritRule') }} · {{ intervalLabel(config.interval_minutes) }} · {{ config.models.join(' / ') }}</p>
       </div>
       <p v-if="!groups.length" class="px-5 py-4 text-xs text-gray-500">{{ t('channelMonitorV3.pelican.noGroups') }}</p>
     </div>
@@ -59,15 +59,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import PelicanModelPicker from './PelicanModelPicker.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import type { PelicanConfig, PelicanRule } from '@/api/channelMonitorV2'
 
-const props = defineProps<{ modelValue?: PelicanConfig; groups: { id: number; name: string }[] }>()
+const props = defineProps<{ modelValue?: PelicanConfig; canEditPrompt?: boolean; defaultPrompt?: string; groups: { id: number; name: string }[] }>()
 const emit = defineEmits<{ 'update:modelValue': [value: PelicanConfig] }>()
 const { t } = useI18n()
-const models = ['gpt-6.2-sol', 'gpt-6.2-astra']
+const prompt = computed(() => config.value.prompt ?? props.defaultPrompt ?? '')
 const intervals = [60, 120, 240, 360, 720, 1440]
-const config = computed<PelicanConfig>(() => props.modelValue || { enabled: true, interval_minutes: 60, models: [...models], groups: [] })
+const config = computed<PelicanConfig>(() => props.modelValue ? { ...props.modelValue, groups: props.modelValue.groups || [] } : { enabled: false, interval_minutes: 60, models: [], groups: [] })
 function intervalLabel(minutes: number) { return t('channelMonitorV3.pelican.everyHours', { hours: minutes / 60 }) }
 function setConfig(patch: Partial<PelicanConfig>) { emit('update:modelValue', { ...config.value, ...patch }) }
 function override(id: number) { return config.value.groups.find(rule => rule.group_id === id) }
@@ -77,11 +78,4 @@ function toggleOverride(id: number) {
   setConfig({ groups: rules })
 }
 function setRule(id: number, patch: Partial<PelicanRule>) { setConfig({ groups: config.value.groups.map(rule => rule.group_id === id ? { ...rule, ...patch } : rule) }) }
-function toggleModel(model: string, id?: number) {
-  const rule = id == null ? config.value : override(id)
-  if (!rule) return
-  const next = rule.models.includes(model) ? rule.models.filter(value => value !== model) : [...rule.models, model]
-  if (!next.length) return
-  if (id == null) setConfig({ models: next }); else setRule(id, { models: next })
-}
 </script>

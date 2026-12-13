@@ -1,6 +1,9 @@
 <template>
-  <section class="mt-4 border-t border-gray-200/70 pt-3 dark:border-dark-700/60" :aria-label="t('channelMonitorV3.pelican.title')">
-    <div v-if="models.length > 1" class="mb-3 grid grid-cols-2 gap-2" :aria-label="t('channelMonitorV3.pelican.models')">
+  <section v-if="models.length" class="mt-4 border-t border-gray-200/70 pt-3 dark:border-dark-700/60" :aria-label="t('channelMonitorV3.pelican.title')">
+    <select v-if="models.length > 2" :aria-label="t('channelMonitorV3.pelican.models')" class="input mb-3 !py-2 text-xs" :value="selectedModel" @change="selectModel(($event.target as HTMLSelectElement).value)">
+      <option v-for="item in models" :key="item.model" :value="item.model">{{ item.model }} · {{ t(`channelMonitorV3.pelican.states.${statusOf(item)}`) }}</option>
+    </select>
+    <div v-else-if="models.length > 1" class="mb-3 grid grid-cols-2 gap-2" :aria-label="t('channelMonitorV3.pelican.models')">
       <button v-for="item in models" :key="item.model" type="button" class="min-w-0 rounded-lg border px-2 py-2 text-left" :class="item.model === selectedModel ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20' : 'border-gray-200 dark:border-dark-600'" :aria-pressed="item.model === selectedModel" @click="selectModel(item.model)">
         <span class="block truncate text-[10px] font-semibold text-gray-800 dark:text-gray-100">{{ item.model }}</span>
         <span class="mt-1 block text-[10px] text-gray-500 dark:text-gray-400">{{ t(`channelMonitorV3.pelican.states.${statusOf(item)}`) }}</span>
@@ -26,44 +29,53 @@
         <p v-if="runError" role="alert" class="mt-1 text-xs text-red-600">{{ runError }}</p>
       </div>
     </div>
-    <BaseDialog :show="opened" :title="`${groupName} · ${t('channelMonitorV3.pelican.title')}`" width="wide" :close-on-click-outside="true" @close="closeHistory">
-      <div class="grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_200px]">
-        <div class="min-w-0 space-y-3">
-          <div v-if="selected?.html || selected?.svg" class="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700">
-            <iframe v-if="opened && selected.html" :key="selected.id" :srcdoc="animatedPreview" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" class="h-[320px] w-full border-0 sm:h-[420px]" />
-            <img v-else-if="selected.svg" :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="h-[320px] w-full object-contain sm:h-[420px]" />
+    <BaseDialog :show="opened" :title="`${groupName} · ${t('channelMonitorV3.pelican.title')}`" :width="expanded ? 'full' : 'wide'" :close-on-click-outside="true" @close="closeHistory">
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <select v-if="models.length > 2" class="input min-w-0 !w-auto max-w-full !py-1.5 text-xs" :aria-label="t('channelMonitorV3.pelican.models')" :value="selectedModel" @change="selectModel(($event.target as HTMLSelectElement).value)">
+            <option v-for="item in models" :key="item.model" :value="item.model">{{ item.model }}</option>
+          </select>
+          <div v-else-if="models.length === 2" class="flex min-w-0 max-w-full rounded-xl bg-gray-100 p-1 dark:bg-dark-900">
+            <button v-for="item in models" :key="item.model" type="button" class="min-w-0 truncate rounded-lg px-3 py-1.5 text-xs font-medium" :class="item.model === selectedModel ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-700 dark:text-primary-300' : 'text-gray-500 dark:text-gray-400'" :title="item.model" :aria-pressed="item.model === selectedModel" @click="selectModel(item.model)">{{ item.model }}</button>
           </div>
-          <div v-else class="grid h-[320px] place-items-center rounded-xl bg-gray-50 p-8 text-center text-sm text-gray-500 dark:bg-dark-800 sm:h-[420px]">{{ selected ? recordLabel(selected) : t('channelMonitorV3.pelican.empty') }}</div>
-          <p v-if="selected?.svg && !selected.html" class="text-[11px] text-gray-500">{{ t('channelMonitorV3.pelican.legacy') }}</p>
-          <p class="text-[11px] leading-relaxed text-gray-400 dark:text-gray-500">{{ t('channelMonitorV3.pelican.notice') }}</p>
+          <div v-else class="flex min-w-0 items-center gap-2">
+            <span class="truncate text-sm font-semibold dark:text-gray-100">{{ selectedModel }}</span>
+            <span v-if="selected" class="shrink-0 rounded-full px-2 py-1 text-[11px] font-medium" :class="selected.status === 'success' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'">{{ recordLabel(selected) }}</span>
+          </div>
+          <div class="flex items-center gap-3 text-xs">
+            <span class="hidden text-gray-500 sm:inline">{{ scheduleLabel }}</span>
+            <button v-if="canRun && groupId" type="button" class="btn btn-primary !rounded-lg !px-3 !py-2 text-xs" :disabled="runDisabled" @click="testNow">{{ runLabel }}</button>
+            <button type="button" class="rounded-lg border border-gray-200 px-3 py-2 text-gray-600 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-200 dark:hover:bg-dark-700" :aria-pressed="expanded" @click="expanded = !expanded">{{ t(expanded ? 'channelMonitorV3.pelican.shrink' : 'channelMonitorV3.pelican.enlarge') }}</button>
+          </div>
         </div>
-        <aside class="min-w-0 space-y-4 border-t border-gray-100 pt-4 dark:border-dark-700 md:border-l md:border-t-0 md:pl-4 md:pt-0">
-          <div v-if="models.length > 1" class="flex flex-wrap gap-1.5" :aria-label="t('channelMonitorV3.pelican.models')">
-            <button v-for="item in models" :key="item.model" type="button" class="rounded-lg border px-2 py-1.5 text-[11px]" :class="item.model === selectedModel ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20' : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-gray-300'" :aria-pressed="item.model === selectedModel" @click="selectModel(item.model)">{{ item.model }}</button>
-          </div>
-          <div class="space-y-1.5 text-xs text-gray-500 dark:text-gray-400">
-            <div class="font-medium text-gray-800 dark:text-gray-200">{{ selected ? recordLabel(selected) : statusLabel }}</div>
-            <div class="tabular-nums">{{ selected ? time(selected.checked_at) : '—' }}</div>
-            <div>{{ scheduleLabel }}<span v-if="selected?.latency_ms"> · {{ (selected.latency_ms / 1000).toFixed(1) }}s</span></div>
-          </div>
-          <button v-if="canRun && groupId" type="button" class="btn btn-secondary w-full !px-3 !py-2 text-xs disabled:opacity-50" :disabled="runDisabled" @click="testNow">{{ runLabel }}</button>
-          <p v-if="runError" role="alert" class="text-xs text-red-600">{{ runError }}</p>
-          <div class="space-y-2 border-t border-gray-100 pt-3 dark:border-dark-700">
-            <div class="text-[11px] font-medium text-gray-500 dark:text-gray-400">{{ t('channelMonitorV3.pelican.history') }}</div>
-            <p v-if="loading" role="status" class="text-xs text-gray-500">{{ t('common.loading') }}</p>
-            <p v-if="error" role="alert" class="text-xs text-red-600">{{ t('channelMonitorV3.pelican.loadFailed') }}</p>
-            <div class="flex max-h-48 flex-col gap-1.5 overflow-y-auto pr-1 md:max-h-[232px]" :aria-label="t('channelMonitorV3.pelican.history')">
-              <button v-for="item in records" :key="item.id" type="button" class="rounded-lg border px-2.5 py-2 text-left text-[11px] leading-relaxed" :class="item.id === selected?.id ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/20' : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-gray-300'" :aria-pressed="item.id === selected?.id" @click="selected = item">{{ time(item.checked_at) }} · {{ recordLabel(item) }}</button>
-            </div>
-          </div>
-        </aside>
+        <p v-if="runError" role="alert" class="text-xs text-red-600">{{ runError }}</p>
+        <div ref="stage" class="pelican-stage relative grid place-items-center overflow-hidden rounded-2xl border border-gray-200 bg-slate-50 dark:border-dark-700 dark:bg-dark-900" :class="{ 'is-expanded': expanded }">
+          <iframe v-if="opened && selected?.html" :key="selected.id" :srcdoc="animatedPreview" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" class="absolute left-1/2 top-1/2 max-w-none border-0 bg-white" :style="frameStyle" />
+          <img v-else-if="selected?.svg" :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="absolute inset-0 h-full w-full object-contain" />
+          <p v-else class="p-5 text-center text-sm text-gray-500 dark:text-gray-400">{{ selected ? recordLabel(selected) : t('channelMonitorV3.pelican.empty') }}</p>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <h4 class="font-semibold text-gray-800 dark:text-gray-100">{{ t('channelMonitorV3.pelican.history') }} <span class="ml-1 font-normal text-gray-400">{{ t('channelMonitorV3.pelican.beijing') }}</span></h4>
+          <span v-if="selected" class="tabular-nums text-gray-500 dark:text-gray-400">{{ time(selected.checked_at) }}<span v-if="selected.latency_ms"> · {{ (selected.latency_ms / 1000).toFixed(1) }}s</span></span>
+        </div>
+        <p v-if="loading" role="status" class="text-xs text-gray-500">{{ t('common.loading') }}</p>
+        <p v-if="error" role="alert" class="text-xs text-red-600">{{ t('channelMonitorV3.pelican.loadFailed') }}</p>
+        <div v-if="records.length" class="grid grid-cols-2 gap-2 sm:grid-cols-5" :aria-label="t('channelMonitorV3.pelican.history')">
+          <button v-for="item in records.slice(0, 5)" :key="item.id" type="button" class="min-w-0 rounded-xl border px-3 py-2 text-left transition-colors last:odd:col-span-2 sm:last:odd:col-span-1" :class="item.id === selected?.id ? 'border-primary-500 bg-primary-50 text-primary-800 dark:bg-primary-900/30 dark:text-primary-200' : 'border-gray-200 text-gray-700 hover:border-primary-300 dark:border-dark-600 dark:text-gray-300'" :aria-pressed="item.id === selected?.id" @click="selected = item">
+            <span class="block text-xs font-semibold tabular-nums">{{ time(item.checked_at) }}</span>
+            <span class="mt-1 flex items-center gap-1.5 text-[11px]"><span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="item.status === 'success' ? 'bg-emerald-500' : item.status === 'running' ? 'bg-amber-400' : 'bg-rose-400'" />{{ recordLabel(item) }}</span>
+          </button>
+        </div>
+        <p v-if="selected?.svg && !selected.html" class="text-[11px] text-gray-400">{{ t('channelMonitorV3.pelican.legacy') }}</p>
+        <p class="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{{ t('channelMonitorV3.pelican.notice') }}</p>
       </div>
     </BaseDialog>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useElementSize } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import DOMPurify from 'dompurify'
 import { pelicanHTMLDocument, pelicanStaticHTMLDocument } from '@/utils/pelicanArtwork'
@@ -73,13 +85,25 @@ import { getPelicanHistory, runPelicanNow, type PelicanRecord, type PelicanSumma
 const props = defineProps<{ summary?: PelicanSummary; summaries?: PelicanSummary[]; groupId?: number; groupName: string; canRun?: boolean; historyLoader?: (id: number, signal?: AbortSignal, model?: string) => Promise<PelicanRecord[]> }>()
 const { t } = useI18n()
 const opened = ref(false)
+const expanded = ref(false)
+const stage = ref<HTMLElement>()
+const { width, height } = useElementSize(stage)
+// Give the isolated document room for its own controls. Scale the whole viewport,
+// without changing the artwork or reading its cross-origin document.
+const frameStyle = computed(() => {
+  const w = width.value || 800
+  const h = height.value || 640
+  const scale = expanded.value && w < 640 ? 1 : Math.min(1, w / 560, h / 680)
+  const frameWidth = Math.min(w / scale, (h / scale) * 1.19)
+  return { width: `${frameWidth}px`, height: `${h / scale}px`, transform: `translate(-50%, -50%) scale(${scale})` }
+})
 const loading = ref(false)
 const error = ref(false)
 const records = ref<PelicanRecord[]>([])
 const selected = ref<PelicanRecord | null>(null)
 let controller: AbortController | null = null
-const selectedModel = ref(props.summaries?.[0]?.model || props.summary?.model || 'gpt-6.2-sol')
-const updated = ref<Record<string, PelicanSummary>>({})
+const selectedModel = ref(props.summaries?.[0]?.model || props.summary?.model || '')
+const updated = ref<Record<string, PelicanSummary>>(Object.create(null))
 const starting = ref(false)
 const runningModel = ref<string | null>(null)
 const runError = ref('')
@@ -92,9 +116,17 @@ const models = computed(() => (props.summaries?.length ? props.summaries : props
   const remoteID = item.latest?.id || 0
   return localID > remoteID || (localID === remoteID && (local.latest?.status !== 'running' || item.latest?.status === 'running')) ? { ...local, interval_seconds: item.interval_seconds, auto_enabled: item.auto_enabled } : item
 }))
+watch(() => models.value.map(item => item.model), ids => {
+  if (ids.includes(selectedModel.value)) return
+  controller?.abort()
+  selectedModel.value = ids[0] || ''
+  if (!ids.length) closeHistory()
+  else if (opened.value) void loadHistory()
+})
 const activeSummary = computed(() => models.value.find(item => item.model === selectedModel.value))
 const artwork = computed(() => activeSummary.value?.artwork)
-const staticPreview = computed(() => artwork.value?.html ? pelicanStaticHTMLDocument(artwork.value.html) : '')
+const thumbnailHTML = computed(() => artwork.value?.html)
+const staticPreview = computed(() => thumbnailHTML.value ? pelicanStaticHTMLDocument(thumbnailHTML.value) : '')
 const animatedPreview = computed(() => opened.value && selected.value?.html ? pelicanHTMLDocument(selected.value.html) : '')
 const scheduleLabel = computed(() => activeSummary.value?.auto_enabled === false ? t('channelMonitorV3.pelican.autoPaused') : t('channelMonitorV3.pelican.everyHours', { hours: (activeSummary.value?.interval_seconds || 3600) / 3600 }))
 function statusOf(summary?: PelicanSummary) {
@@ -129,6 +161,7 @@ async function openHistory() {
 }
 async function selectModel(model: string) {
   if (selectedModel.value === model) return
+  runError.value = ''
   selectedModel.value = model
   if (opened.value) await loadHistory()
 }
@@ -151,9 +184,9 @@ async function loadHistory() {
     if (!request.signal.aborted) error.value = true
   } finally { if (controller === request) loading.value = false }
 }
-function closeHistory() { controller?.abort(); opened.value = false; loading.value = false }
+function closeHistory() { controller?.abort(); opened.value = false; expanded.value = false; loading.value = false; records.value = []; selected.value = null }
 async function testNow() {
-  if (!props.canRun || !props.groupId || runDisabled.value) return
+  if (!props.canRun || !props.groupId || !activeSummary.value || runDisabled.value) return
   const groupId = props.groupId
   const model = selectedModel.value
   controller?.abort()
@@ -197,3 +230,12 @@ async function testNow() {
 }
 onBeforeUnmount(() => { controller?.abort(); runController?.abort(); if (runTimer) clearTimeout(runTimer); imageCache.clear() })
 </script>
+
+<style scoped>
+.pelican-stage { height: clamp(250px, calc(90dvh - 286px), 610px); }
+.pelican-stage.is-expanded { height: min(68dvh, 820px); }
+@media (max-width: 639px) {
+  .pelican-stage { height: min(88vw, 47dvh); }
+  .pelican-stage.is-expanded { height: 62dvh; }
+}
+</style>

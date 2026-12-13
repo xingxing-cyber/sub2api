@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pelican"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -16,14 +17,18 @@ import (
 type ChannelMonitorV2Handler struct {
 	service       *service.ChannelMonitorV2Service
 	apiKeyService channelMonitorV2GroupAuthorizer
+	firstAdmin    func(context.Context) (*service.User, error)
 }
 
 type channelMonitorV2GroupAuthorizer interface {
 	GetAvailableGroups(ctx context.Context, userID int64) ([]service.Group, error)
 }
 
-func NewChannelMonitorV2Handler(svc *service.ChannelMonitorV2Service, apiKeyService *service.APIKeyService) *ChannelMonitorV2Handler {
+func NewChannelMonitorV2Handler(svc *service.ChannelMonitorV2Service, apiKeyService *service.APIKeyService, users *service.UserService) *ChannelMonitorV2Handler {
 	h := &ChannelMonitorV2Handler{service: svc}
+	if users != nil {
+		h.firstAdmin = users.GetFirstAdmin
+	}
 	if apiKeyService != nil {
 		h.apiKeyService = apiKeyService
 	}
@@ -37,13 +42,42 @@ func channelMonitorV2IsAdmin(c *gin.Context) bool {
 	return ok && role == service.RoleAdmin
 }
 
+// Only the primary administrator signed into the dashboard may change probe instructions.
+// Admin keys may resolve to that same user ID, so role and ID alone are insufficient.
+func (h *ChannelMonitorV2Handler) mayEditPelicanPrompt(c *gin.Context) bool {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok || subject.UserID <= 0 || !channelMonitorV2IsAdmin(c) || c.GetString("auth_method") != "jwt" || h.firstAdmin == nil {
+		return false
+	}
+	admin, err := h.firstAdmin(c.Request.Context())
+	return err == nil && admin != nil && admin.ID == subject.UserID
+}
+
+type monitorConfigResponse struct {
+	service.ChannelMonitorV2Config
+	CanEditPrompt bool   `json:"can_edit_pelican_prompt"`
+	DefaultPrompt string `json:"default_pelican_prompt,omitempty"`
+}
+
+func monitorConfigForAdmin(cfg *service.ChannelMonitorV2Config, editable bool) monitorConfigResponse {
+	out := monitorConfigResponse{ChannelMonitorV2Config: *cfg, CanEditPrompt: editable}
+	if editable {
+		out.DefaultPrompt = pelican.Prompt
+	} else if cfg.Pelican != nil {
+		copyCfg := *cfg.Pelican
+		copyCfg.Prompt = nil
+		out.Pelican = &copyCfg
+	}
+	return out
+}
+
 func (h *ChannelMonitorV2Handler) GetConfig(c *gin.Context) {
 	cfg, err := h.service.GetConfig(c.Request.Context())
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, cfg)
+	response.Success(c, monitorConfigForAdmin(cfg, h.mayEditPelicanPrompt(c)))
 }
 
 func (h *ChannelMonitorV2Handler) UpdateConfig(c *gin.Context) {
@@ -55,6 +89,11 @@ func (h *ChannelMonitorV2Handler) UpdateConfig(c *gin.Context) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok || subject.UserID <= 0 {
 		response.Unauthorized(c, "user not found in context")
+		return
+	}
+	editable := h.mayEditPelicanPrompt(c)
+	if input.Pelican != nil && input.Pelican.Prompt != nil && !editable {
+		response.Forbidden(c, "primary administrator required to edit the prompt")
 		return
 	}
 	updated, err := h.service.UpdateConfig(c.Request.Context(), input, input.Version, subject.UserID)
@@ -70,7 +109,7 @@ func (h *ChannelMonitorV2Handler) UpdateConfig(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, updated)
+	response.Success(c, monitorConfigForAdmin(updated, editable))
 }
 
 func (h *ChannelMonitorV2Handler) Dimensions(c *gin.Context) {

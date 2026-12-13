@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"math/rand/v2"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +44,10 @@ const (
 
 func Models() []string { return []string{Model, AstraModel} }
 
-func SupportsModel(model string) bool { return model == Model || model == AstraModel }
+// Model IDs may include provider prefixes, but not patterns or whitespace.
+var modelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/+@-]{0,127}$`)
+
+func SupportsModel(model string) bool { return modelID.MatchString(model) }
 
 var ErrSkipped = errors.New("account temporarily unavailable")
 

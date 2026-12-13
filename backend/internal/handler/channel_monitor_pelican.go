@@ -66,8 +66,8 @@ func (h *ChannelMonitorV2Handler) PelicanHistory(c *gin.Context) {
 			return
 		}
 	}
-	model := c.DefaultQuery("model", pelican.Model)
-	if !pelican.SupportsModel(model) {
+	model := c.Query("model")
+	if model != "" && !pelican.SupportsModel(model) {
 		response.BadRequest(c, "unsupported pelican model")
 		return
 	}

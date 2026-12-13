@@ -24,6 +24,23 @@ describe('PelicanTest', () => {
     expect(paused.text()).not.toContain('检测已过期')
     paused.unmount()
   })
+  it('switches custom models and drops a deselected model while history is open', async () => {
+    const summary = (model: string) => ({ model, interval_seconds: 3600, latest: art, artwork: art })
+    const loader = vi.fn(async () => [art])
+    const w = mountTest({ summaries: ['relay/first', 'custom:second', 'gpt-6.3-astra'].map(summary), historyLoader: loader })
+    await w.get('select').setValue('custom:second')
+    await w.get('button').trigger('click')
+    await flushPromises()
+    expect(loader).toHaveBeenLastCalledWith(1, expect.any(AbortSignal), 'custom:second')
+    await w.setProps({ summaries: [summary('relay/first')] })
+    await flushPromises()
+    expect(loader).toHaveBeenLastCalledWith(1, expect.any(AbortSignal), 'relay/first')
+    expect(w.text()).not.toContain('custom:second')
+    await w.setProps({ summaries: [], summary: undefined })
+    expect(w.find('[role="dialog"]').exists()).toBe(false)
+    w.unmount()
+  })
+
   it('does not expose paid manual tests to ordinary viewers', () => {
     const w = mountTest()
     expect(w.text()).not.toContain('立即测试')

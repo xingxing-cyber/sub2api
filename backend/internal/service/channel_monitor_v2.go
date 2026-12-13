@@ -440,8 +440,19 @@ func (s *ChannelMonitorV2Service) getEnabledConfig(ctx context.Context) (*Channe
 }
 
 func (s *ChannelMonitorV2Service) UpdateConfig(ctx context.Context, cfg ChannelMonitorV2Config, expectedVersion int, actorID int64) (*ChannelMonitorV2Config, error) {
+	explicitPrompt := cfg.Pelican != nil && cfg.Pelican.Prompt != nil
 	if err := normalizeChannelMonitorV2Config(&cfg); err != nil {
 		return nil, err
+	}
+	// A client without the prompt editor must not reset a saved prompt on unrelated edits.
+	if cfg.Pelican != nil && cfg.Pelican.Prompt == nil && !explicitPrompt {
+		current, err := s.repo.GetConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if current != nil && current.Pelican != nil {
+			cfg.Pelican.Prompt = current.Pelican.Prompt
+		}
 	}
 	cfg.UpdatedBy = &actorID
 	return s.repo.UpdateConfig(ctx, cfg, expectedVersion)
@@ -499,6 +510,11 @@ func (s *ChannelMonitorV2Service) Snapshot(ctx context.Context, filter ChannelMo
 	snap, err := s.repo.GetSnapshot(ctx, filter, *cfg, admin)
 	if err != nil {
 		return nil, err
+	}
+	if snap != nil && snap.Config.Pelican != nil {
+		settings := *snap.Config.Pelican
+		settings.Prompt = nil
+		snap.Config.Pelican = &settings
 	}
 	if !admin && snap != nil {
 		redactChannelMonitorV2Snapshot(snap, s.hideThroughputForViewer(ctx, admin))

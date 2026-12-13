@@ -25,8 +25,10 @@ func TestPelicanPostgresConfigPersistence(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, cfg.Pelican)
 		require.True(t, cfg.Pelican.Enabled)
+		require.NotNil(t, cfg.Pelican.Prompt)
+		require.Equal(t, "Custom standalone HTML with SVG", *cfg.Pelican.Prompt)
 		require.Equal(t, 240, cfg.Pelican.IntervalMinutes)
-		require.Equal(t, []string{"gpt-6.2-sol"}, cfg.Pelican.Models)
+		require.Equal(t, []string{"gpt-6.3-astra", "relay/custom"}, cfg.Pelican.Models)
 		require.Len(t, cfg.Pelican.Groups, 1)
 		require.Equal(t, int64(9), cfg.Pelican.Groups[0].GroupID)
 		require.False(t, cfg.Pelican.Groups[0].Enabled)
@@ -61,7 +63,8 @@ func TestPelicanPostgresConfigPersistence(t *testing.T) {
 	cfg, err := r.GetConfig(context.Background())
 	require.NoError(t, err)
 	require.Nil(t, cfg.Pelican)
-	cfg.Pelican = &service.PelicanConfig{PelicanRule: service.PelicanRule{Enabled: true, IntervalMinutes: 240, Models: []string{"gpt-6.2-sol"}}, Groups: []service.PelicanGroupRule{{GroupID: 9, PelicanRule: service.PelicanRule{Enabled: false, IntervalMinutes: 720, Models: []string{"gpt-6.2-astra"}}}}}
+	prompt := "Custom standalone HTML with SVG"
+	cfg.Pelican = &service.PelicanConfig{Prompt: &prompt, PelicanRule: service.PelicanRule{Enabled: true, IntervalMinutes: 240, Models: []string{"gpt-6.3-astra", "relay/custom"}}, Groups: []service.PelicanGroupRule{{GroupID: 9, PelicanRule: service.PelicanRule{Enabled: false, IntervalMinutes: 720, Models: []string{"gpt-6.2-astra"}}}}}
 	saved, err := r.UpdateConfig(context.Background(), *cfg, cfg.Version)
 	require.NoError(t, err)
 	require.Equal(t, cfg.Pelican, saved.Pelican)

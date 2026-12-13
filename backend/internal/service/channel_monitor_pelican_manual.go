@@ -48,7 +48,7 @@ func (s *ChannelMonitorV2Service) RunPelicanNow(ctx context.Context, groupID int
 			configured = true
 		}
 	}
-	if !enabled || !configured {
+	if !enabled || !configured || !cfg.Pelican.RuleFor(groupID).includes(model) {
 		return nil, ErrChannelMonitorDisabled
 	}
 	groups, err := i.repo.ListGroups(ctx, []int64{groupID})
@@ -77,7 +77,8 @@ func (s *ChannelMonitorV2Service) RunPelicanNow(ctx context.Context, groupID int
 		return nil, ErrPelicanBusy
 	}
 	claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	id, started, err := i.claimPelicanRoundMode(claimCtx, groupID, model, time.Now().UTC(), true)
+	prompt := cfg.Pelican.promptText()
+	id, started, err := i.claimPelicanWithPrompt(claimCtx, groupID, model, time.Now().UTC(), true, pelican.Interval, prompt)
 	cancel()
 	if err != nil || !started {
 		<-sem
@@ -93,7 +94,7 @@ func (s *ChannelMonitorV2Service) RunPelicanNow(ctx context.Context, groupID int
 	go func(g IntelligenceGroup) {
 		defer i.wg.Done()
 		defer func() { <-sem }()
-		i.runPelicanClaimed(i.ctx, g, model, id)
+		i.runPelicanClaimed(i.ctx, g, model, id, prompt)
 	}(*group)
 	return &PelicanRun{RoundID: id, Model: model, Started: true}, nil
 }

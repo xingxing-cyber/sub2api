@@ -103,6 +103,8 @@ export interface MonitorCoverage {
 
 export interface MonitorConfig {
   pelican?: PelicanConfig
+  can_edit_pelican_prompt?: boolean
+  default_pelican_prompt?: string
   version: number
   enabled: boolean
   refresh_interval_seconds: 60 | 300
@@ -131,7 +133,7 @@ export interface PelicanRule {
   models: string[]
 }
 export interface PelicanGroupRule extends PelicanRule { group_id: number }
-export interface PelicanConfig extends PelicanRule { groups: PelicanGroupRule[] }
+export interface PelicanConfig extends PelicanRule { groups: PelicanGroupRule[]; prompt?: string }
 
 /** Ordered taxonomy mirrored from backend ChannelMonitorV2ErrorCategories. */
 export const MONITOR_ERROR_CATEGORIES = [
@@ -199,7 +201,7 @@ export interface PelicanSummary {
   latest: PelicanRecord | null
   artwork: PelicanRecord | null
 }
-export async function getPelicanHistory(groupId: number, signal?: AbortSignal, model = 'gpt-6.2-sol') {
+export async function getPelicanHistory(groupId: number, signal?: AbortSignal, model?: string) {
   const { data } = await apiClient.get<PelicanRecord[]>(`/channel-monitor-v2/pelican/${groupId}`, { signal, params: { model } })
   return data
 }

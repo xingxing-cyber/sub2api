@@ -105,6 +105,7 @@ func (s *ChannelMonitorIntelligence) prunePelicanHistory(ctx context.Context) er
 }
 
 func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, group IntelligenceGroup, model string, interval time.Duration) {
+	prompt := pelican.Prompt
 	// A group may have waited for a concurrency slot while its settings changed.
 	// Re-read before claiming so disabled or deselected jobs do not start later.
 	if s.v2 != nil {
@@ -120,8 +121,9 @@ func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, gro
 			return
 		}
 		interval = rule.interval()
+		prompt = cfg.Pelican.promptText()
 	}
-	roundID, _, err := s.claimPelicanRoundMode(parent, group.ID, model, time.Now().UTC(), false, interval)
+	roundID, _, err := s.claimPelicanWithPrompt(parent, group.ID, model, time.Now().UTC(), false, interval, prompt)
 	if err != nil {
 		slog.Warn("pelican: claim failed", "group_id", group.ID, "error", err)
 		return
@@ -129,10 +131,10 @@ func (s *ChannelMonitorIntelligence) runPelicanGroup(parent context.Context, gro
 	if roundID == 0 {
 		return
 	}
-	s.runPelicanClaimed(parent, group, model, roundID)
+	s.runPelicanClaimed(parent, group, model, roundID, prompt)
 }
 
-func (s *ChannelMonitorIntelligence) runPelicanClaimed(parent context.Context, group IntelligenceGroup, model string, roundID int64) {
+func (s *ChannelMonitorIntelligence) runPelicanClaimed(parent context.Context, group IntelligenceGroup, model string, roundID int64, prompt string) {
 	ctx, cancel := context.WithTimeout(parent, pelican.RoundTimeout)
 	defer cancel()
 	result := pelican.Result{Status: "incomplete", Attempts: []pelican.Attempt{}}
@@ -195,7 +197,7 @@ func (s *ChannelMonitorIntelligence) runPelicanClaimed(parent context.Context, g
 			}
 			defer slot.ReleaseFunc()
 		}
-		return s.pelicanAccountRequest(attempt, account, key, model)
+		return s.pelicanAccountRequest(attempt, account, key, model, prompt)
 	})
 }
 
@@ -211,6 +213,11 @@ func (s *ChannelMonitorIntelligence) claimPelicanRoundMode(ctx context.Context, 
 	if len(intervals) > 0 {
 		interval = intervals[0]
 	}
+	return s.claimPelicanWithPrompt(ctx, groupID, model, now, manual, interval, pelican.Prompt)
+}
+
+// Editing a prompt does not reset the rolling interval of an existing HTML test.
+func (s *ChannelMonitorIntelligence) claimPelicanWithPrompt(ctx context.Context, groupID int64, model string, now time.Time, manual bool, interval time.Duration, prompt string) (int64, bool, error) {
 	if !pelican.SupportsModel(model) {
 		return 0, false, errors.New("unsupported pelican model")
 	}
@@ -249,8 +256,8 @@ func (s *ChannelMonitorIntelligence) claimPelicanRoundMode(ctx context.Context, 
 	 SELECT $1,$2,$2,'running',$3,$4 WHERE NOT EXISTS (
 	 SELECT 1 FROM xingxing_pelican_rounds WHERE group_id=$1 AND model=$3 AND (
 	 (status='running' AND checked_at>$2::timestamptz-INTERVAL '25 minutes') OR
-	 (NOT $5 AND prompt_version=$4 AND slot>$2::timestamptz-($6*INTERVAL '1 second')))
-	 ) ON CONFLICT(group_id,model,slot) DO NOTHING RETURNING id`, groupID, now, model, pelican.PromptVersion, manual, interval.Seconds()).Scan(&id)
+	 (NOT $5 AND prompt_version>=3 AND slot>$2::timestamptz-($6*INTERVAL '1 second')))
+	 ) ON CONFLICT(group_id,model,slot) DO NOTHING RETURNING id`, groupID, now, model, pelicanPromptVersion(prompt), manual, interval.Seconds()).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -285,8 +292,8 @@ func (w *pelicanResponseWriter) Write(p []byte) (int, error) {
 }
 func (w *pelicanResponseWriter) WriteString(p string) (int, error) { return w.Write([]byte(p)) }
 
-func (s *ChannelMonitorIntelligence) pelicanAccountRequest(ctx context.Context, a *Account, key *APIKey, model string) (string, error) {
-	body, _ := json.Marshal(map[string]any{"model": model, "input": pelican.Prompt, "reasoning": map[string]string{"effort": "high"}, "max_output_tokens": 8000, "stream": true, "store": false, "tools": []any{}, "tool_choice": "none"})
+func (s *ChannelMonitorIntelligence) pelicanAccountRequest(ctx context.Context, a *Account, key *APIKey, model, prompt string) (string, error) {
+	body, _ := json.Marshal(map[string]any{"model": model, "input": prompt, "reasoning": map[string]string{"effort": "high"}, "max_output_tokens": 8000, "stream": true, "store": false, "tools": []any{}, "tool_choice": "none"})
 	w := &pelicanResponseWriter{ResponseRecorder: httptest.NewRecorder(), limit: pelican.MaxStreamBytes}
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body)).WithContext(ctx)
@@ -342,8 +349,14 @@ func (s *ChannelMonitorIntelligence) attachPelican(ctx context.Context, m *Chann
 		return nil
 	}
 	ids := []int64{}
-	for _, r := range m.Items {
+	seen := map[int64]bool{}
+	for idx, r := range m.Items {
 		if r.Platform == PlatformOpenAI && r.GroupID != nil {
+			m.Items[idx].Pelican, m.Items[idx].PelicanModels = nil, nil
+			if seen[*r.GroupID] {
+				continue
+			}
+			seen[*r.GroupID] = true
 			ids = append(ids, *r.GroupID)
 		}
 	}
@@ -358,11 +371,27 @@ func (s *ChannelMonitorIntelligence) attachPelican(ctx context.Context, m *Chann
 			return err
 		}
 	}
+	var settings *PelicanConfig
+	if cfg != nil {
+		settings = cfg.Pelican
+	}
+	// Supply pairs, not the Cartesian product of all models and groups.
+	var groupIDs []int64
+	var models []string
+	for _, id := range ids {
+		for _, model := range settings.RuleFor(id).Models {
+			groupIDs = append(groupIDs, id)
+			models = append(models, model)
+		}
+	}
+	if len(models) == 0 {
+		return nil
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT g.id,m.model,p.id,p.checked_at,p.status,p.latency_ms,a.id,a.checked_at,a.svg,a.latency_ms,a.html
-	 FROM groups g CROSS JOIN unnest($2::text[]) WITH ORDINALITY m(model,position)
+	 FROM unnest($1::bigint[], $2::text[]) WITH ORDINALITY m(group_id,model,position) JOIN groups g ON g.id=m.group_id
 	 LEFT JOIN LATERAL (SELECT id,checked_at,status,latency_ms FROM xingxing_pelican_rounds WHERE group_id=g.id AND model=m.model ORDER BY slot DESC LIMIT 1) p ON TRUE
 	 LEFT JOIN LATERAL (SELECT id,checked_at,svg,latency_ms,html FROM xingxing_pelican_rounds WHERE group_id=g.id AND model=m.model AND status='success' ORDER BY slot DESC LIMIT 1) a ON TRUE
-	 WHERE g.id=ANY($1) ORDER BY g.id,m.position`, pq.Array(ids), pq.Array(pelican.Models()))
+	 ORDER BY g.id,m.position`, pq.Array(groupIDs), pq.Array(models))
 	if err != nil {
 		return err
 	}
@@ -376,10 +405,6 @@ func (s *ChannelMonitorIntelligence) attachPelican(ctx context.Context, m *Chann
 		var status, svg, html sql.NullString
 		if err := rows.Scan(&groupID, &model, &id, &at, &status, &latency, &aid, &aat, &svg, &alatency, &html); err != nil {
 			return err
-		}
-		var settings *PelicanConfig
-		if cfg != nil {
-			settings = cfg.Pelican
 		}
 		rule := settings.RuleFor(groupID)
 		v := &PelicanSummary{Model: model, IntervalSeconds: int(rule.interval().Seconds()), AutoEnabled: rule.tests(model)}
@@ -399,9 +424,10 @@ func (s *ChannelMonitorIntelligence) attachPelican(ctx context.Context, m *Chann
 	}
 	for i := range m.Items {
 		if m.Items[i].Platform == PlatformOpenAI && m.Items[i].GroupID != nil {
+			m.Items[i].Pelican = nil
 			m.Items[i].PelicanModels = summaries[*m.Items[i].GroupID]
 			if len(m.Items[i].PelicanModels) > 0 {
-				// Keep the original Sol field for existing consumers.
+				// Keep the single-model field for existing consumers.
 				m.Items[i].Pelican = m.Items[i].PelicanModels[0]
 			}
 		}
@@ -410,12 +436,16 @@ func (s *ChannelMonitorIntelligence) attachPelican(ctx context.Context, m *Chann
 }
 
 func (s *ChannelMonitorV2Service) PelicanHistory(ctx context.Context, groupID int64, filter ChannelMonitorV2Filter, model string) ([]PelicanRecord, error) {
-	if !pelican.SupportsModel(model) {
-		return nil, errors.New("unsupported pelican model")
-	}
 	cfg, err := s.getEnabledConfig(ctx)
 	if err != nil {
 		return nil, err
+	}
+	rule := cfg.Pelican.RuleFor(groupID)
+	if model == "" && len(rule.Models) > 0 {
+		model = rule.Models[0]
+	}
+	if !pelican.SupportsModel(model) || !rule.includes(model) {
+		return nil, errors.New("unsupported pelican model")
 	}
 	allowed := !filter.RestrictGroups
 	for _, id := range filter.AllowedGroupIDs {

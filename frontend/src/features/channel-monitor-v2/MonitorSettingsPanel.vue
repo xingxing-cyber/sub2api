@@ -17,7 +17,7 @@
       <button
         type="button"
         class="btn btn-primary"
-        :disabled="saving || !dirty"
+        :disabled="saving || !dirty || invalidPelican"
         @click="save"
       >
         <Icon name="check" size="sm" />
@@ -175,7 +175,7 @@
         </div>
       </div>
 
-      <PelicanSettings v-model="draft.pelican" :groups="pelicanGroups" />
+      <PelicanSettings v-model="draft.pelican" :groups="pelicanGroups" :can-edit-prompt="draft.can_edit_pelican_prompt" :default-prompt="draft.default_pelican_prompt" />
 
       <div class="card overflow-hidden !rounded-3xl !border-0 shadow-sm ring-1 ring-gray-900/5 dark:!bg-dark-800 dark:ring-dark-700">
         <div class="card-header !py-3">
@@ -321,6 +321,11 @@ function addPlatform() {
   selectedPlatform.value = ''
 }
 
+const invalidPelican = computed(() => {
+  const cfg = draft.value?.pelican
+  if (!cfg) return false
+  return (cfg.prompt != null && !cfg.prompt.trim()) || [cfg, ...(cfg.groups || [])].some(rule => rule.enabled && !rule.models.length)
+})
 const dirty = computed(() => (draft.value ? JSON.stringify(draft.value) !== original.value : false))
 const namedModelCount = computed(
   () => draft.value?.platforms.filter((p) => p.enabled).reduce((sum, p) => sum + p.models.length, 0) || 0
@@ -460,10 +465,12 @@ async function load() {
 }
 
 async function save() {
-  if (!draft.value) return
+  if (!draft.value || invalidPelican.value) return
   saving.value = true
   try {
     const payload = normalizeConfig(draft.value)
+    delete payload.default_pelican_prompt
+    delete payload.can_edit_pelican_prompt
     const value = await updateConfig(payload)
     const normalized = normalizeConfig(value)
     draft.value = structuredClone(normalized)

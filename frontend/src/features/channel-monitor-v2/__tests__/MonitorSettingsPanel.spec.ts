@@ -28,6 +28,7 @@ vi.mock('@/utils/featureFlags', () => ({
   getChannelMonitorMode: () => 'v2',
   isChannelMonitorV2Mode: () => true,
 }))
+vi.mock('@/composables/useModelWhitelist', () => ({ getModelsByPlatform: () => ['gpt-6.3-astra'] }))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key, te: () => false }),
 }))

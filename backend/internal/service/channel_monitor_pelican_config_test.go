@@ -41,7 +41,8 @@ func TestPelicanAdminConfigIsNotExposedInPublicSnapshot(t *testing.T) {
 
 func TestPelicanRulesPreserveDefaultsAndApplyOverrides(t *testing.T) {
 	var unset *PelicanConfig
-	require.True(t, unset.RuleFor(10).tests(pelican.Model))
+	require.False(t, unset.RuleFor(10).tests(pelican.Model))
+	require.Empty(t, unset.RuleFor(10).Models)
 	require.Equal(t, 60, unset.RuleFor(10).IntervalMinutes)
 	cfg := &PelicanConfig{PelicanRule: PelicanRule{Enabled: true, IntervalMinutes: 240, Models: []string{pelican.Model}}, Groups: []PelicanGroupRule{
 		{GroupID: 10, PelicanRule: PelicanRule{Enabled: true, IntervalMinutes: 720, Models: []string{pelican.AstraModel}}},
@@ -59,9 +60,31 @@ func TestPelicanRulesPreserveDefaultsAndApplyOverrides(t *testing.T) {
 }
 
 func TestPelicanConfigRejectsInvalidCostSettings(t *testing.T) {
-	for _, rule := range []PelicanRule{{Enabled: true, IntervalMinutes: 1, Models: pelican.Models()}, {Enabled: true, IntervalMinutes: 60, Models: []string{}}, {Enabled: true, IntervalMinutes: 60, Models: []string{"arbitrary-model"}}} {
+	for _, rule := range []PelicanRule{{Enabled: true, IntervalMinutes: 1, Models: pelican.Models()}, {Enabled: true, IntervalMinutes: 60, Models: []string{}}, {Enabled: true, IntervalMinutes: 60, Models: []string{"invalid model"}}} {
 		require.ErrorIs(t, normalizePelicanConfig(&PelicanConfig{PelicanRule: rule}), ErrChannelMonitorV2InvalidConfig)
 	}
 	cfg := &PelicanConfig{PelicanRule: PelicanRule{Enabled: true, IntervalMinutes: 60, Models: pelican.Models()}, Groups: []PelicanGroupRule{{GroupID: 1}, {GroupID: 1}}}
+	require.Error(t, normalizePelicanConfig(cfg))
+}
+
+func TestPelicanCustomRulesAndPrompt(t *testing.T) {
+	text := "  Draw an SVG in a complete HTML document.  "
+	cfg := &PelicanConfig{Prompt: &text, PelicanRule: PelicanRule{Enabled: true, IntervalMinutes: 60, Models: []string{"gpt-6.3-astra", "custom/visual-v2", "gpt-6.3-astra"}}, Groups: []PelicanGroupRule{{GroupID: 7, PelicanRule: PelicanRule{Enabled: false, IntervalMinutes: 120, Models: []string{"relay:demo"}}}}}
+	require.NoError(t, normalizePelicanConfig(cfg))
+	require.Equal(t, []string{"gpt-6.3-astra", "custom/visual-v2"}, cfg.RuleFor(6).Models)
+	require.False(t, cfg.RuleFor(7).includes("gpt-6.3-astra"))
+	require.True(t, cfg.RuleFor(7).includes("relay:demo"))
+	require.False(t, cfg.RuleFor(7).tests("relay:demo"))
+	require.Equal(t, "Draw an SVG in a complete HTML document.", cfg.promptText())
+	require.NotEqual(t, pelican.PromptVersion, pelicanPromptVersion(cfg.promptText()))
+	blank := "   "
+	cfg.Prompt = &blank
+	require.Error(t, normalizePelicanConfig(cfg))
+	builtin := pelican.Prompt
+	cfg.Prompt = &builtin
+	require.NoError(t, normalizePelicanConfig(cfg))
+	require.Nil(t, cfg.Prompt)
+	require.Equal(t, pelican.Prompt, cfg.promptText())
+	cfg.Models = []string{"a", "b", "c", "d", "e", "f", "g"}
 	require.Error(t, normalizePelicanConfig(cfg))
 }

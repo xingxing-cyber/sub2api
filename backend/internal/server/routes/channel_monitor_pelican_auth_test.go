@@ -39,10 +39,10 @@ func TestPelicanRegisteredRouteRequiresAdminJWT(t *testing.T) {
 			users := service.NewUserService(pelicanRouteUserRepo{user: user}, nil, nil, nil)
 			router := gin.New()
 			admin := router.Group("/api/v1/admin", gin.HandlerFunc(middleware.NewAdminAuthMiddleware(auth, users, nil, nil)))
-			registerChannelMonitorV2Routes(admin, &handler.Handlers{ChannelMonitorV2: handler.NewChannelMonitorV2Handler(nil, nil)}, newChannelMonitorModeSettings(true, service.ChannelMonitorModeV2))
+			registerChannelMonitorV2Routes(admin, &handler.Handlers{ChannelMonitorV2: handler.NewChannelMonitorV2Handler(nil, nil, nil)}, newChannelMonitorModeSettings(true, service.ChannelMonitorModeV2))
 			// Invalid model lets an authorized request reach validation without
 			// launching a paid probe or requiring an intelligence service.
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/channel-monitor-v2/pelican/1/run", strings.NewReader(`{"model":"invalid"}`))
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/channel-monitor-v2/pelican/1/run", strings.NewReader(`{"model":"invalid *"}`))
 			req.Header.Set("Content-Type", "application/json")
 			if role != "" {
 				token, err := auth.GenerateToken(context.Background(), user)
