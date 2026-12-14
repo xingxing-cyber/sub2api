@@ -21,8 +21,8 @@ const (
 	AstraModel     = "gpt-6.2-astra"
 	Interval       = time.Hour
 	HistoryLimit   = 5
-	AttemptTimeout = 8 * time.Minute
-	RoundTimeout   = 12 * time.Minute
+	AttemptTimeout = 12 * time.Minute
+	RoundTimeout   = 25 * time.Minute
 	MaxSVGBytes    = 64 * 1024
 	PromptVersion  = 3
 	Prompt         = `创建一个完整、可独立运行的 HTML，用 SVG、CSS 和 JavaScript
@@ -49,6 +49,7 @@ var modelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/+@-]{0,127}$`)
 
 func SupportsModel(model string) bool { return modelID.MatchString(model) }
 
+var ErrAccountBusy = errors.New("account concurrency full")
 var ErrSkipped = errors.New("account temporarily unavailable")
 
 // Failure stores a bounded diagnostic category, never an upstream URL, token
@@ -69,8 +70,9 @@ func failureCode(err error) string {
 }
 
 type Attempt struct {
-	AccountID int64  `json:"account_id"`
-	Error     string `json:"error,omitempty"`
+	AccountID  int64  `json:"account_id,omitempty"`
+	Error      string `json:"error,omitempty"`
+	DurationMs int64  `json:"duration_ms,omitempty"`
 }
 
 type Result struct {
@@ -84,6 +86,10 @@ type Result struct {
 // Each distinct candidate is tried at most once. Infrastructure skips/timeouts
 // at the round boundary must never be reported as all candidates failing.
 func Run(ctx context.Context, candidates []int64, probe func(context.Context, int64) (string, error)) Result {
+	return RunWithTimeout(ctx, candidates, AttemptTimeout, probe)
+}
+
+func RunWithTimeout(ctx context.Context, candidates []int64, timeout time.Duration, probe func(context.Context, int64) (string, error)) Result {
 	ids := make([]int64, 0, len(candidates))
 	seen := map[int64]bool{}
 	for _, id := range candidates {
@@ -103,26 +109,36 @@ func Run(ctx context.Context, candidates []int64, probe func(context.Context, in
 			r.Status = "incomplete"
 			return r
 		}
-		attemptCtx, cancel := context.WithTimeout(ctx, AttemptTimeout)
+		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
 		start := time.Now()
 		raw, err := probe(attemptCtx, id)
-		if err == nil {
+		if attemptCtx.Err() != nil {
 			err = attemptCtx.Err()
 		}
 		cancel()
+		a := Attempt{AccountID: id, DurationMs: time.Since(start).Milliseconds()}
 		if ctx.Err() != nil {
+			a.Error = "interrupted"
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				a.Error = "round_timeout"
+			}
+			r.Attempts = append(r.Attempts, a)
 			r.Status = "incomplete"
 			return r
 		}
-		if errors.Is(err, ErrSkipped) {
+		if errors.Is(err, ErrSkipped) || errors.Is(err, ErrAccountBusy) {
 			skipped = true
+			a.Error = "account_unavailable"
+			if errors.Is(err, ErrAccountBusy) {
+				a.Error = "account_busy"
+			}
+			r.Attempts = append(r.Attempts, a)
 			continue
 		}
 		clean := ""
 		if err == nil {
 			clean, err = ParseHTML(raw)
 		}
-		a := Attempt{AccountID: id}
 		if err != nil {
 			a.Error = failureCode(err)
 			r.Attempts = append(r.Attempts, a)

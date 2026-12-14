@@ -287,6 +287,7 @@ import Select from '@/components/common/Select.vue'
 import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 import Toggle from '@/components/common/Toggle.vue'
 import PelicanSettings from './PelicanSettings.vue'
+import { validPelicanLimits } from './pelicanLimits'
 import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -324,7 +325,7 @@ function addPlatform() {
 const invalidPelican = computed(() => {
   const cfg = draft.value?.pelican
   if (!cfg) return false
-  return (cfg.prompt != null && !cfg.prompt.trim()) || [cfg, ...(cfg.groups || [])].some(rule => rule.enabled && !rule.models.length)
+  return !validPelicanLimits(cfg) || (cfg.prompt != null && !cfg.prompt.trim()) || [cfg, ...(cfg.groups || [])].some(rule => rule.enabled && !rule.models.length)
 })
 const dirty = computed(() => (draft.value ? JSON.stringify(draft.value) !== original.value : false))
 const namedModelCount = computed(

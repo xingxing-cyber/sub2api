@@ -4,9 +4,11 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/Wei-Shaw/sub2api/internal/pelican"
 	"github.com/stretchr/testify/require"
 	"testing"
+	"time"
 )
 
 type pelicanDisabledConfigRepo struct {
@@ -28,7 +30,7 @@ func TestPelicanDisabledQueuedJobsDoNotClaimOrProbe(t *testing.T) {
 		cfg.GroupIDs = []int64{1}
 		// No DB or account service: this must return before claiming/probing.
 		s := &ChannelMonitorIntelligence{v2: pelicanDisabledConfigRepo{config: cfg}}
-		s.runPelicanGroup(context.Background(), IntelligenceGroup{ID: 1}, pelican.Model, pelican.Interval)
+		s.runPelicanGroup(context.Background(), IntelligenceGroup{ID: 1}, pelican.Model, cfg)
 	}
 }
 
@@ -87,4 +89,26 @@ func TestPelicanCustomRulesAndPrompt(t *testing.T) {
 	require.Equal(t, pelican.Prompt, cfg.promptText())
 	cfg.Models = []string{"a", "b", "c", "d", "e", "f", "g"}
 	require.Error(t, normalizePelicanConfig(cfg))
+}
+
+func TestPelicanLimitsAndLegacyConfig(t *testing.T) {
+	cfg := &PelicanConfig{PelicanRule: PelicanRule{IntervalMinutes: 60}}
+	require.Equal(t, pelicanOptions{attempt: 12 * time.Minute, round: 25 * time.Minute, concurrency: 4, effort: "high"}, cfg.options())
+	for _, data := range []string{`{"max_concurrency":0}`, `{"max_concurrency":9}`, `{"round_timeout_minutes":10}`, `{"attempt_timeout_minutes":31}`, `{"round_timeout_minutes":46}`, `{"reasoning_effort":"bad"}`} {
+		item := *cfg
+		require.NoError(t, json.Unmarshal([]byte(data), &item))
+		require.ErrorIs(t, normalizePelicanConfig(&item), ErrChannelMonitorV2InvalidConfig)
+	}
+	require.NoError(t, json.Unmarshal([]byte(`{"attempt_timeout_minutes":6,"round_timeout_minutes":14,"max_concurrency":2,"reasoning_effort":"medium"}`), cfg))
+	require.NoError(t, normalizePelicanConfig(cfg))
+	require.Equal(t, pelicanOptions{attempt: 6 * time.Minute, round: 14 * time.Minute, concurrency: 2, effort: "medium"}, cfg.options())
+	s := &ChannelMonitorIntelligence{}
+	require.True(t, s.takePelicanSlot(2))
+	require.True(t, s.takePelicanSlot(2))
+	require.False(t, s.takePelicanSlot(2))
+	s.releasePelicanSlot()
+	require.False(t, s.takePelicanSlot(1))
+	s.releasePelicanSlot()
+	require.True(t, s.takePelicanSlot(1))
+	s.releasePelicanSlot()
 }

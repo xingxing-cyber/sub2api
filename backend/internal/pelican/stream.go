@@ -45,6 +45,14 @@ func StreamText(raw []byte) (string, error) {
 		}
 		switch event.Type {
 		case "error", "response.failed", "response.incomplete":
+			var failed struct {
+				Details struct {
+					Reason string `json:"reason"`
+				} `json:"incomplete_details"`
+			}
+			if json.Unmarshal(event.Response, &failed) == nil && failed.Details.Reason == "max_output_tokens" {
+				return Failure("output_limit")
+			}
 			return Failure("response_incomplete")
 		case "response.output_text.delta", "response.output_text.done":
 			key := [2]int{event.OutputIndex, event.ContentIndex}

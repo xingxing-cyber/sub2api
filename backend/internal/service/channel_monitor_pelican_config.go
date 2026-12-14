@@ -22,10 +22,47 @@ type PelicanGroupRule struct {
 	GroupID int64 `json:"group_id"`
 	PelicanRule
 }
+
+const (
+	maxPelicanRoundMinutes = 45
+	pelicanStaleAfter      = (maxPelicanRoundMinutes + 1) * time.Minute
+	pelicanAdmissionWindow = 25 * time.Minute
+)
+
 type PelicanConfig struct {
+	AttemptMinutes  *int   `json:"attempt_timeout_minutes,omitempty"`
+	RoundMinutes    *int   `json:"round_timeout_minutes,omitempty"`
+	MaxConcurrency  *int   `json:"max_concurrency,omitempty"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	PelicanRule
 	Prompt *string            `json:"prompt,omitempty"`
 	Groups []PelicanGroupRule `json:"groups"`
+}
+
+type pelicanOptions struct {
+	attempt, round time.Duration
+	concurrency    int
+	effort         string
+}
+
+func (cfg *PelicanConfig) options() pelicanOptions {
+	o := pelicanOptions{attempt: pelican.AttemptTimeout, round: pelican.RoundTimeout, concurrency: 4, effort: "high"}
+	if cfg == nil {
+		return o
+	}
+	if cfg.AttemptMinutes != nil {
+		o.attempt = time.Duration(*cfg.AttemptMinutes) * time.Minute
+	}
+	if cfg.RoundMinutes != nil {
+		o.round = time.Duration(*cfg.RoundMinutes) * time.Minute
+	}
+	if cfg.MaxConcurrency != nil {
+		o.concurrency = *cfg.MaxConcurrency
+	}
+	if cfg.ReasoningEffort != "" {
+		o.effort = cfg.ReasoningEffort
+	}
+	return o
 }
 
 func (cfg *ChannelMonitorV2Config) allowsPelicanGroup(groupID int64) bool {
@@ -93,6 +130,20 @@ func (rule PelicanRule) tests(model string) bool    { return rule.Enabled && rul
 func normalizePelicanConfig(cfg *PelicanConfig) error {
 	if cfg == nil {
 		return nil
+	}
+	if cfg.AttemptMinutes != nil && (*cfg.AttemptMinutes < 1 || *cfg.AttemptMinutes > 30) ||
+		cfg.RoundMinutes != nil && (*cfg.RoundMinutes < 1 || *cfg.RoundMinutes > maxPelicanRoundMinutes) ||
+		cfg.MaxConcurrency != nil && (*cfg.MaxConcurrency < 1 || *cfg.MaxConcurrency > 8) {
+		return fmt.Errorf("%w: pelican attempt 1-30 min, round 1-45 min, concurrency 1-8", ErrChannelMonitorV2InvalidConfig)
+	}
+	o := cfg.options()
+	if o.attempt > o.round {
+		return fmt.Errorf("%w: pelican round shorter than attempt", ErrChannelMonitorV2InvalidConfig)
+	}
+	switch o.effort {
+	case "low", "medium", "high", "xhigh":
+	default:
+		return fmt.Errorf("%w: invalid pelican reasoning effort", ErrChannelMonitorV2InvalidConfig)
 	}
 	if cfg.Prompt != nil {
 		text := strings.TrimSpace(*cfg.Prompt)

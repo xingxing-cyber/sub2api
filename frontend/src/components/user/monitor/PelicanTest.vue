@@ -20,6 +20,7 @@
           <span class="rounded px-1.5 py-0.5 text-[10px]" :class="statusClass">{{ statusLabel }}</span>
         </div>
         <p class="mt-1 text-[10px] text-gray-500 dark:text-gray-400">{{ selectedModel }} · {{ scheduleLabel }}</p>
+        <p v-if="waiting" class="mt-1 text-[11px] tabular-nums text-amber-700 dark:text-amber-300">{{ waiting }}</p>
         <p v-if="artwork" class="mt-1 text-[10px] tabular-nums text-gray-500 dark:text-gray-400">{{ time(artwork.checked_at) }} · {{ (artwork.latency_ms / 1000).toFixed(1) }}s</p>
         <p v-if="isPrevious" class="mt-1 text-[10px] text-amber-700 dark:text-amber-400">{{ t('channelMonitorV3.pelican.previous') }}</p>
         <div class="mt-2 flex flex-wrap items-center gap-3">
@@ -49,9 +50,13 @@
           </div>
         </div>
         <p v-if="runError" role="alert" class="text-xs text-red-600">{{ runError }}</p>
+        <p v-if="waiting || (displayArt && selected?.id !== displayArt.id)" class="flex flex-wrap justify-between gap-2 text-xs tabular-nums text-amber-700 dark:text-amber-300">
+          <span v-if="waiting">{{ waiting }}</span>
+          <span v-if="displayArt && selected?.id !== displayArt.id">{{ t('channelMonitorV3.pelican.lastGood', { time: time(displayArt.checked_at) }) }}</span>
+        </p>
         <div ref="stage" class="pelican-stage relative grid place-items-center overflow-hidden rounded-2xl border border-gray-200 bg-slate-50 dark:border-dark-700 dark:bg-dark-900" :class="{ 'is-expanded': expanded }">
-          <iframe v-if="opened && selected?.html" :key="selected.id" :srcdoc="animatedPreview" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" class="absolute left-1/2 top-1/2 max-w-none border-0 bg-white" :style="frameStyle" />
-          <img v-else-if="selected?.svg" :src="svgImage(selected.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="absolute inset-0 h-full w-full object-contain" />
+          <iframe v-if="opened && displayArt?.html" :key="displayArt.id" @load="relayout" :srcdoc="animatedPreview" :title="t('channelMonitorV3.pelican.artwork')" sandbox="allow-scripts" referrerpolicy="no-referrer" class="absolute left-1/2 top-1/2 max-w-none border-0 bg-white" :style="frameStyle" />
+          <img v-else-if="displayArt?.svg" :src="svgImage(displayArt.svg)" :alt="t('channelMonitorV3.pelican.artwork')" class="absolute inset-0 h-full w-full object-contain" />
           <p v-else class="p-5 text-center text-sm text-gray-500 dark:text-gray-400">{{ selected ? recordLabel(selected) : t('channelMonitorV3.pelican.empty') }}</p>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -66,7 +71,8 @@
             <span class="mt-1 flex items-center gap-1.5 text-[11px]"><span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="item.status === 'success' ? 'bg-emerald-500' : item.status === 'running' ? 'bg-amber-400' : 'bg-rose-400'" />{{ recordLabel(item) }}</span>
           </button>
         </div>
-        <p v-if="selected?.svg && !selected.html" class="text-[11px] text-gray-400">{{ t('channelMonitorV3.pelican.legacy') }}</p>
+        <PelicanDetails v-if="canRun && selected?.details" :record="selected" />
+        <p v-if="displayArt?.svg && !displayArt.html" class="text-[11px] text-gray-400">{{ t('channelMonitorV3.pelican.legacy') }}</p>
         <p class="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{{ t('channelMonitorV3.pelican.notice') }}</p>
       </div>
     </BaseDialog>
@@ -79,6 +85,7 @@ import { useElementSize } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import DOMPurify from 'dompurify'
 import { pelicanHTMLDocument, pelicanStaticHTMLDocument } from '@/utils/pelicanArtwork'
+import PelicanDetails from './PelicanDetails.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { getPelicanHistory, runPelicanNow, type PelicanRecord, type PelicanSummary } from '@/api/channelMonitorV2'
 
@@ -90,12 +97,27 @@ const stage = ref<HTMLElement>()
 const { width, height } = useElementSize(stage)
 // Give the isolated document room for its own controls. Scale the whole viewport,
 // without changing the artwork or reading its cross-origin document.
+// The outer CSS scale may change while the frame stays exactly 809 x 680.
+// Make the sandbox receive a real resize after its controls have been laid out.
+const frameInset = ref(0)
+let layoutFrame = 0
+function relayout() {
+  if (typeof requestAnimationFrame !== 'function') return
+  cancelAnimationFrame(layoutFrame)
+  frameInset.value = 0
+  if (!opened.value || !displayArt.value?.html) return
+  layoutFrame = requestAnimationFrame(() => {
+    frameInset.value = 1
+    layoutFrame = requestAnimationFrame(() => { frameInset.value = 0 })
+  })
+}
+watch([width, height, expanded, opened], relayout, { flush: 'post' })
 const frameStyle = computed(() => {
   const w = width.value || 800
   const h = height.value || 640
   const scale = expanded.value && w < 640 ? 1 : Math.min(1, w / 560, h / 680)
   const frameWidth = Math.min(w / scale, (h / scale) * 1.19)
-  return { width: `${frameWidth}px`, height: `${h / scale}px`, transform: `translate(-50%, -50%) scale(${scale})` }
+  return { width: `${frameWidth}px`, height: `${h / scale - frameInset.value}px`, transform: `translate(-50%, -50%) scale(${scale})` }
 })
 const loading = ref(false)
 const error = ref(false)
@@ -127,7 +149,34 @@ const activeSummary = computed(() => models.value.find(item => item.model === se
 const artwork = computed(() => activeSummary.value?.artwork)
 const thumbnailHTML = computed(() => artwork.value?.html)
 const staticPreview = computed(() => thumbnailHTML.value ? pelicanStaticHTMLDocument(thumbnailHTML.value) : '')
-const animatedPreview = computed(() => opened.value && selected.value?.html ? pelicanHTMLDocument(selected.value.html) : '')
+function hasArtwork(record: PelicanRecord) {
+  return record.status === 'success' && !!(record.html || record.svg)
+}
+const displayArt = computed(() => {
+  if (selected.value && hasArtwork(selected.value)) return selected.value
+  return records.value.find(hasArtwork) || artwork.value
+})
+const animatedPreview = computed(() => opened.value && displayArt.value?.html ? pelicanHTMLDocument(displayArt.value.html) : '')
+const now = ref(Date.now())
+const runningSince = computed(() => {
+  const latest = activeSummary.value?.latest
+  return latest?.status === 'running' ? latest.checked_at : null
+})
+watch(runningSince, (since, _, onCleanup) => {
+  if (!since) return
+  now.value = Date.now()
+  const timer = setInterval(() => { now.value = Date.now() }, 1000)
+  onCleanup(() => clearInterval(timer))
+}, { immediate: true })
+const waiting = computed(() => {
+  if (!runningSince.value) return ''
+  const seconds = Math.max(0, Math.floor((now.value - Date.parse(runningSince.value)) / 1000))
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return t('channelMonitorV3.pelican.waited', { time: `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}` })
+})
+watch(() => [selectedModel.value, activeSummary.value?.latest?.id, activeSummary.value?.latest?.status] as const, ([model, id, state], [prevModel, prevID, prevState]) => {
+  if (opened.value && model === prevModel && runningModel.value !== model && (id !== prevID || state !== prevState)) void loadHistory()
+})
 const scheduleLabel = computed(() => activeSummary.value?.auto_enabled === false ? t('channelMonitorV3.pelican.autoPaused') : t('channelMonitorV3.pelican.everyHours', { hours: (activeSummary.value?.interval_seconds || 3600) / 3600 }))
 function statusOf(summary?: PelicanSummary) {
   const latest = summary?.latest
@@ -168,7 +217,7 @@ async function selectModel(model: string) {
 async function loadHistory() {
   controller?.abort()
   loading.value = false
-  selected.value = artwork.value || activeSummary.value?.latest || null
+  selected.value = activeSummary.value?.latest || artwork.value || null
   records.value = selected.value ? [selected.value] : []
   error.value = false
   if (!props.groupId) return
@@ -179,7 +228,7 @@ async function loadHistory() {
     const result = await (props.historyLoader || getPelicanHistory)(props.groupId, request.signal, selectedModel.value)
     if (request.signal.aborted) return
     records.value = result
-    selected.value = result.find(item => item.id === selected.value?.id) || result.find(item => item.status === 'success') || result[0] || null
+    selected.value = result.find(item => item.id === selected.value?.id) || result[0] || null
   } catch {
     if (!request.signal.aborted) error.value = true
   } finally { if (controller === request) loading.value = false }
@@ -203,17 +252,17 @@ async function testNow() {
     runningModel.value = model
     const previous = models.value.find(item => item.model === model)
     updated.value[model] = { ...previous, model, interval_seconds: previous?.interval_seconds || 3600, latest: { id: run.round_id, model, checked_at: new Date().toISOString(), status: 'running', latency_ms: 0 }, artwork: previous?.artwork || null }
-    const deadline = Date.now() + 13 * 60_000
+    const deadline = Date.now() + (run.poll_seconds ?? 26 * 60) * 1000
     while (!request.signal.aborted && Date.now() < deadline) {
       const history = await (props.historyLoader || getPelicanHistory)(groupId, request.signal, model)
       if (request.signal.aborted) return
       const current = history.find(item => item.id === run.round_id)
       if (current) {
-        const artwork = history.find(item => item.status === 'success') || previous?.artwork || null
+        const artwork = history.find(hasArtwork) || previous?.artwork || null
         updated.value[model] = { ...previous, model, interval_seconds: previous?.interval_seconds || 3600, latest: history[0] || current, artwork }
         if (opened.value && selectedModel.value === model) {
           records.value = history
-          if (current.status !== 'running') selected.value = current.status === 'success' ? current : artwork || current
+          if (selected.value?.id === run.round_id || !selected.value || selected.value.id === previous?.latest?.id) selected.value = current
         }
         if (current.status !== 'running') return
       }
@@ -228,7 +277,7 @@ async function testNow() {
     if (runController === request) { starting.value = false; runningModel.value = null }
   }
 }
-onBeforeUnmount(() => { controller?.abort(); runController?.abort(); if (runTimer) clearTimeout(runTimer); imageCache.clear() })
+onBeforeUnmount(() => { if (layoutFrame) cancelAnimationFrame(layoutFrame); controller?.abort(); runController?.abort(); if (runTimer) clearTimeout(runTimer); imageCache.clear() })
 </script>
 
 <style scoped>

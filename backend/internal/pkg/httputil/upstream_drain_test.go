@@ -52,3 +52,17 @@ func TestUpstreamDrainReleaseDoesNotCancelCaller(t *testing.T) {
 	require.NoError(t, client.Err())
 	cancelClient()
 }
+
+func TestUpstreamDrainStrictProbeDeadline(t *testing.T) {
+	parent, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	probe := WithStrictUpstreamDeadline(parent)
+	upstream, release := NewUpstreamAttemptContext(DetachUpstreamContext(probe), time.Minute)
+	defer release()
+	deadline, ok := upstream.Deadline()
+	require.True(t, ok)
+	want, _ := parent.Deadline()
+	require.Equal(t, want, deadline)
+	cancel()
+	require.ErrorIs(t, upstream.Err(), context.Canceled)
+}

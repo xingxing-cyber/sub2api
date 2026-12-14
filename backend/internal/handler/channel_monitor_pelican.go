@@ -71,7 +71,11 @@ func (h *ChannelMonitorV2Handler) PelicanHistory(c *gin.Context) {
 		response.BadRequest(c, "unsupported pelican model")
 		return
 	}
-	result, err := h.service.PelicanHistory(c.Request.Context(), id, filter, model)
+	history := h.service.PelicanHistory
+	if channelMonitorV2IsAdmin(c) {
+		history = h.service.AdminPelicanHistory
+	}
+	result, err := history(c.Request.Context(), id, filter, model)
 	if err != nil {
 		response.NotFound(c, "pelican history unavailable")
 		return

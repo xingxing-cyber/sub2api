@@ -82,6 +82,12 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 	history, err := v.PelicanHistory(context.Background(), 1, filter, pelican.Model)
 	require.NoError(t, err)
 	require.Len(t, history, 2)
+	require.Nil(t, history[1].Details)
+	admin, err := v.AdminPelicanHistory(context.Background(), 1, ChannelMonitorV2Filter{}, pelican.Model)
+	require.NoError(t, err)
+	require.NotNil(t, admin[1].Details)
+	require.Equal(t, int64(999), admin[1].Details.Attempts[0].AccountID)
+	require.False(t, admin[1].Details.StartedAt.IsZero())
 	for _, record := range history {
 		require.Equal(t, pelican.Model, record.Model, "old records must remain associated with Sol")
 	}
@@ -159,6 +165,15 @@ func TestPelicanPostgresHistoryScopeAndPreviousArtwork(t *testing.T) {
 	history, err = v.PelicanHistory(context.Background(), 1, filter, pelican.Model)
 	require.NoError(t, err)
 	require.NotEmpty(t, history[0].HTML)
+	_, err = db.Exec(`INSERT INTO xingxing_pelican_rounds(group_id,model,slot,status) SELECT 1,$1,NOW()+i*INTERVAL '1 minute','failed' FROM generate_series(2,7)i`, pelican.Model)
+	require.NoError(t, err)
+	require.NoError(t, s.prunePelicanHistory(context.Background()))
+	history, err = v.PelicanHistory(context.Background(), 1, filter, pelican.Model)
+	require.NoError(t, err)
+	require.Len(t, history, 5)
+	for _, record := range history {
+		require.Equal(t, "failed", record.Status)
+	}
 	s.v2 = pelicanIntegrationRepoWithConfig{config: &ChannelMonitorV2Config{Pelican: &PelicanConfig{PelicanRule: PelicanRule{Enabled: false, IntervalMinutes: 240, Models: pelican.Models()}}}}
 	require.NoError(t, s.attachPelican(context.Background(), m))
 	require.Equal(t, 14400, m.Items[0].Pelican.IntervalSeconds)

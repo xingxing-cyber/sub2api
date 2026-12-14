@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, it, expect, vi } from 'vitest'
+import { validPelicanLimits } from '../pelicanLimits'
 import PelicanSettings from '../PelicanSettings.vue'
 import type { PelicanConfig } from '@/api/channelMonitorV2'
 
@@ -8,6 +9,21 @@ vi.mock('@/composables/useModelWhitelist', () => ({ getModelsByPlatform: () => [
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 describe('PelicanSettings', () => {
+  it('validates a legacy config and resets only the runtime limits', async () => {
+    const config: PelicanConfig = { enabled: true, interval_minutes: 240, models: ['custom'], groups: [], prompt: 'custom' }
+    const w = mount(PelicanSettings, { props: { modelValue: config, groups: [] } })
+    expect(validPelicanLimits(config)).toBe(true)
+    expect(w.findAll('input[type=number]').map(n => (n.element as HTMLInputElement).value)).toEqual(['12', '25', '4'])
+    await w.get('[name=round_timeout_minutes]').setValue('10')
+    const changed = w.emitted('update:modelValue')!.at(-1)![0] as PelicanConfig
+    expect(validPelicanLimits(changed)).toBe(false)
+    expect(validPelicanLimits({ ...config, max_concurrency: 1.5 })).toBe(false)
+    await w.setProps({ modelValue: changed })
+    await w.findAll('button').find(b => b.text().includes('resetLimits'))!.trigger('click')
+    expect(w.emitted('update:modelValue')!.at(-1)![0]).toEqual({ ...config, attempt_timeout_minutes: 12, round_timeout_minutes: 25, max_concurrency: 4, reasoning_effort: 'high' })
+    w.unmount()
+  })
+
   it('shows defaults without changing existing configuration', () => {
     const w = mount(PelicanSettings, { props: { groups: [{ id: 4, name: 'OpenAI group' }] } })
     expect((w.find('select').element as HTMLSelectElement).value).toBe('60')

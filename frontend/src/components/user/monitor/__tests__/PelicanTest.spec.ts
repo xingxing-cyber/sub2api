@@ -13,6 +13,39 @@ const art: PelicanRecord = { id: 1, checked_at: new Date().toISOString(), status
 const mountTest = (props = {}) => mount(PelicanTest, { props: { groupId: 1, groupName: '测试渠道', summary: { model: 'gpt-6.2-sol', interval_seconds: 3600, latest: art, artwork: art }, historyLoader: vi.fn(async () => [art]), ...props }, global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh: { ...zh, common: { loading: '加载中' } } } })], stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show" role="dialog"><slot /></div>' } } } })
 
 describe('PelicanTest', () => {
+  it('keeps the existing work visible even when the latest summary has no payload and history fails', async () => {
+    const w = mountTest({ summary: { model: 'relay', interval_seconds: 3600, latest: { ...art, svg: undefined }, artwork: art }, historyLoader: vi.fn().mockRejectedValue(new Error()) })
+    await w.get('button').trigger('click')
+    await flushPromises()
+    expect(w.find('[role=dialog] img').exists()).toBe(true)
+    expect(w.text()).toContain('历史记录加载失败')
+    w.unmount()
+  })
+
+  it('shows elapsed time while running, stops the clock on failure, and reserves diagnostics for admins', async () => {
+    vi.useFakeTimers()
+    const start = new Date(Date.now() - 74000).toISOString()
+    const pending = { id: 2, status: 'running', checked_at: start, latency_ms: 0 }
+    const failed = { ...pending, status: 'incomplete' as const, checked_at: new Date().toISOString(), details: { started_at: start, attempts: [{ account_id: 876, duration_ms: 74000, error: 'request_timeout' }] } }
+    const summary = { model: 'relay', interval_seconds: 3600, latest: pending, artwork: art }
+    const w = mountTest({ summary, historyLoader: vi.fn(async () => [failed]) })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(w.text()).toContain('已等待 01:17')
+    await w.setProps({ summary: { ...summary, latest: failed } })
+    await w.get('button').trigger('click')
+    await flushPromises()
+    expect(w.text()).not.toContain('已等待')
+    expect(w.get('[role=dialog]').text()).toContain('当前展示上一次成功作品')
+    expect(w.find('[role=dialog] img').exists()).toBe(true)
+    expect(w.text()).not.toContain('#876')
+    expect(w.text()).not.toContain('上游请求超时')
+    await w.setProps({ canRun: true })
+    expect(w.get('details').text()).toContain('#876')
+    expect(w.get('details').text()).toContain('上游请求超时')
+    expect(w.get('details').text()).toContain('1m 14.0s')
+    w.unmount()
+  })
+
   it('uses configured intervals and does not call paused historical results stale', () => {
     const old = { ...art, checked_at: new Date(Date.now() - 3 * 3600_000).toISOString() }
     const w = mountTest({ summary: {model:'gpt-6.2-sol',interval_seconds:4*3600,auto_enabled:true,latest:old,artwork:old} })

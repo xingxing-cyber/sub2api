@@ -133,7 +133,14 @@ export interface PelicanRule {
   models: string[]
 }
 export interface PelicanGroupRule extends PelicanRule { group_id: number }
-export interface PelicanConfig extends PelicanRule { groups: PelicanGroupRule[]; prompt?: string }
+export interface PelicanConfig extends PelicanRule {
+  groups: PelicanGroupRule[]
+  prompt?: string
+  attempt_timeout_minutes?: number
+  round_timeout_minutes?: number
+  max_concurrency?: number
+  reasoning_effort?: 'low' | 'medium' | 'high' | 'xhigh'
+}
 
 /** Ordered taxonomy mirrored from backend ChannelMonitorV2ErrorCategories. */
 export const MONITOR_ERROR_CATEGORIES = [
@@ -186,6 +193,10 @@ export interface MonitorMatrixRow {
 }
 
 export interface PelicanRecord {
+  details?: {
+    started_at: string
+    attempts: { account_id?: number; error?: string; duration_ms?: number }[]
+  }
   id: number
   model?: string
   checked_at: string
@@ -206,7 +217,7 @@ export async function getPelicanHistory(groupId: number, signal?: AbortSignal, m
   return data
 }
 
-export interface PelicanRun { round_id: number; model: string; started: boolean }
+export interface PelicanRun { round_id: number; model: string; started: boolean; poll_seconds?: number }
 export async function runPelicanNow(groupId: number, model: string, signal?: AbortSignal) {
   const { data } = await apiClient.post<PelicanRun>(`/admin/channel-monitor-v2/pelican/${groupId}/run`, { model }, { signal })
   return data

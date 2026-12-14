@@ -20,6 +20,25 @@
           <PelicanModelPicker :model-value="config.models" :required="config.enabled" @update:model-value="setConfig({ models: $event })" />
         </fieldset>
       </div>
+      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <label v-for="field in pelicanFields" :key="field.key" class="space-y-1.5 text-xs text-gray-600 dark:text-gray-300">
+          <span>{{ t(`channelMonitorV3.pelican.${field.label}`) }}</span>
+          <input class="input" type="number" min="1" :max="field.max" step="1" :name="field.key"
+            :value="config[field.key] ?? pelicanDefaults[field.key]"
+            @input="setConfig({ [field.key]: ($event.target as HTMLInputElement).valueAsNumber })" />
+        </label>
+        <label class="space-y-1.5 text-xs text-gray-600 dark:text-gray-300">
+          <span>{{ t('channelMonitorV3.pelican.effort') }}</span>
+          <select class="input" :value="config.reasoning_effort ?? pelicanDefaults.reasoning_effort"
+            @change="setConfig({ reasoning_effort: ($event.target as HTMLSelectElement).value as PelicanConfig['reasoning_effort'] })">
+            <option v-for="effort in ['low', 'medium', 'high', 'xhigh']" :key="effort" :value="effort">{{ effort }}</option>
+          </select>
+        </label>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <p :class="validPelicanLimits(config) ? 'text-gray-500' : 'text-red-600'">{{ t('channelMonitorV3.pelican.limitHint') }}</p>
+        <button class="text-primary-600" type="button" @click="setConfig(pelicanDefaults)">{{ t('channelMonitorV3.pelican.resetLimits') }}</button>
+      </div>
       <div v-if="canEditPrompt && defaultPrompt" class="space-y-2">
         <div class="flex items-center justify-between gap-3 text-xs">
           <label for="pelican-prompt" class="font-medium text-gray-700 dark:text-gray-200">{{ t('channelMonitorV3.pelican.prompt') }}</label>
@@ -60,6 +79,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PelicanModelPicker from './PelicanModelPicker.vue'
+import { pelicanDefaults, pelicanFields, validPelicanLimits } from './pelicanLimits'
 import Toggle from '@/components/common/Toggle.vue'
 import type { PelicanConfig, PelicanRule } from '@/api/channelMonitorV2'
 

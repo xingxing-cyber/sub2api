@@ -143,3 +143,32 @@ func TestResponseTextRejectsErrorsAndUsesAssistantOnly(t *testing.T) {
 		t.Fatal("accepted truncated response")
 	}
 }
+
+func TestPelicanDeadlineAndRetry(t *testing.T) {
+	calls := 0
+	result := RunWithTimeout(context.Background(), []int64{863, 876}, 10*time.Millisecond, func(ctx context.Context, id int64) (string, error) {
+		calls++
+		if calls == 1 {
+			<-ctx.Done()
+			return validHTML, nil
+		}
+		return validHTML, nil
+	})
+	if result.Status != "success" || len(result.Attempts) != 2 || result.Attempts[0].Error != "request_timeout" || result.Attempts[0].AccountID == result.Attempts[1].AccountID {
+		t.Fatalf("timeout did not switch account: %+v", result)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	result = Run(ctx, []int64{1, 2}, func(ctx context.Context, id int64) (string, error) { <-ctx.Done(); return validHTML, nil })
+	if result.Status != "incomplete" || len(result.Attempts) != 1 || result.Attempts[0].Error != "round_timeout" || result.HTML != "" {
+		t.Fatalf("missing final attempt: %+v", result)
+	}
+	result = Run(context.Background(), []int64{3}, func(context.Context, int64) (string, error) { return "", ErrAccountBusy })
+	if result.Status != "incomplete" || len(result.Attempts) != 1 || result.Attempts[0].Error != "account_busy" {
+		t.Fatalf("missing busy reason: %+v", result)
+	}
+	_, err := StreamText([]byte(`data: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}`))
+	if err != Failure("output_limit") {
+		t.Fatalf("expected output limit, got %v", err)
+	}
+}

@@ -8,6 +8,14 @@ import (
 
 const DefaultUpstreamDrainTimeout = 180 * time.Second
 
+type strictUpstreamDeadlineKey struct{}
+
+// WithStrictUpstreamDeadline keeps background probes tied to their own
+// deadline. They have no downstream billing stream to drain after timeout.
+func WithStrictUpstreamDeadline(ctx context.Context) context.Context {
+	return context.WithValue(ctx, strictUpstreamDeadlineKey{}, true)
+}
+
 type upstreamDrainKey struct{}
 type upstreamDrainPolicy struct {
 	client  context.Context
@@ -21,6 +29,9 @@ type upstreamDrainPolicy struct {
 func DetachUpstreamContext(ctx context.Context, timeout ...time.Duration) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if ctx.Value(strictUpstreamDeadlineKey{}) == true {
+		return ctx
 	}
 	policy := upstreamDrainPolicy{client: ctx}
 	if previous, ok := ctx.Value(upstreamDrainKey{}).(upstreamDrainPolicy); ok {
